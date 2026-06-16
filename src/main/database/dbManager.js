@@ -1,0 +1,102 @@
+import { app } from 'electron';
+import path from 'path';
+import fs from 'fs';
+import Database from 'better-sqlite3';
+
+let db = null;
+
+/**
+ * Initializes the local SQLite database state engine.
+ * Fetches Electron's userData folder to isolate the state.db.
+ */
+export function initDatabase() {
+  const userDataPath = app.getPath('userData');
+  const dbDir = path.join(userDataPath, 'universal-data-bridge');
+
+  // Ensure database directory exists
+  if (!fs.existsSync(dbDir)) {
+    fs.mkdirSync(dbDir, { recursive: true });
+  }
+
+  const dbPath = path.join(dbDir, 'state.db');
+  console.log(`[Database] Initializing state store at: ${dbPath}`);
+
+  // Open database connection
+  db = new Database(dbPath);
+
+  // Apply performance optimizations (WAL & normal sync modes)
+  db.pragma('journal_mode = WAL');
+  db.pragma('synchronous = NORMAL');
+
+  // Enforce foreign key constraints
+  db.pragma('foreign_keys = ON');
+
+  // Execute schema definitions transactionally
+  db.transaction(() => {
+    // 1. db_connectors: stores external source/target database connection configurations
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS db_connectors (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE,
+        db_type TEXT NOT NULL,
+        encrypted_config_json TEXT NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      )
+    `).run();
+
+    // 2. sync_pipelines: defines the sync logic between connectors
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS sync_pipelines (
+        pipeline_id TEXT PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE,
+        sync_direction TEXT NOT NULL CHECK(sync_direction IN ('local-to-cloud', 'cloud-to-local', 'two-way')),
+        source_connector_id TEXT NOT NULL,
+        target_connector_id TEXT NOT NULL,
+        sync_interval_ms INTEGER DEFAULT 30000,
+        is_active INTEGER DEFAULT 1,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY(source_connector_id) REFERENCES db_connectors(id) ON DELETE RESTRICT,
+        FOREIGN KEY(target_connector_id) REFERENCES db_connectors(id) ON DELETE RESTRICT
+      )
+    `).run();
+
+    // 3. pipeline_checkpoints: tracks the precise synchronization watermark stateless-to-source
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS pipeline_checkpoints (
+        pipeline_id TEXT PRIMARY KEY,
+        last_run_timestamp TEXT,
+        checkpoint_value TEXT NOT NULL,
+        resume_token_bin BLOB,
+        FOREIGN KEY(pipeline_id) REFERENCES sync_pipelines(pipeline_id) ON DELETE CASCADE
+      )
+    `).run();
+
+    // 4. sync_telemetry_logs: audit logs for tracking operational runs and synchronization health
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS sync_telemetry_logs (
+        log_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        pipeline_id TEXT,
+        direction TEXT CHECK(direction IN ('local-to-cloud', 'cloud-to-local')),
+        records_processed INTEGER DEFAULT 0,
+        execution_duration_ms INTEGER DEFAULT 0,
+        status TEXT CHECK(status IN ('SUCCESS', 'WARNING', 'ERROR')),
+        error_message TEXT,
+        executed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY(pipeline_id) REFERENCES sync_pipelines(pipeline_id) ON DELETE SET NULL
+      )
+    `).run();
+  })();
+
+  console.log('[Database] Database tables initialized successfully.');
+  return db;
+}
+
+/**
+ * Gets the active database instance.
+ */
+export function getDatabase() {
+  if (!db) {
+    throw new Error('Database has not been initialized. Call initDatabase() first.');
+  }
+  return db;
+}
