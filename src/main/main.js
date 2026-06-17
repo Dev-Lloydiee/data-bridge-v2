@@ -2,6 +2,7 @@ import { app, BrowserWindow, session } from 'electron';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { initDatabase } from './database/dbManager.js';
+import { initCryptography } from './security/cryptoManager.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -39,7 +40,14 @@ function createWindow() {
 }
 
 // Set up Content Security Policy (CSP) header filter
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  // Initialize Cryptography Engine
+  try {
+    await initCryptography();
+  } catch (error) {
+    console.error('[Main] Failed to initialize cryptography manager:', error);
+  }
+
   // Initialize the SQLite State Engine
   try {
     initDatabase();
