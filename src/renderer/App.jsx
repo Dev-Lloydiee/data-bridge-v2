@@ -1090,27 +1090,30 @@ export default function App() {
                 </div>
 
                 {/* Mongoose schema sandbox window */}
-                <div className="bg-zinc-900/30 border border-zinc-800 rounded-lg p-4">
-                  <div className="flex justify-between items-center mb-2">
-                    <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-wider">Mongoose Schema Parsing Sandbox</h3>
-                    <button
-                      type="button"
-                      onClick={handleParseMongoose}
-                      disabled={isMongooseParseInvalid}
-                      className="flex items-center gap-1 px-3 py-1 rounded bg-zinc-900 hover:bg-zinc-850 text-zinc-50 border border-zinc-800 text-[10px] font-bold disabled:opacity-30 transition-opacity"
-                    >
-                      <Code className="w-3 h-3" />
-                      Parse Sandbox Input
-                    </button>
+                {((connectors.find(c => c.id === pipelineForm.source_connector_id)?.db_type === 'mongodb') || 
+                  (connectors.find(c => c.id === pipelineForm.target_connector_id)?.db_type === 'mongodb')) && (
+                  <div className="bg-zinc-900/30 border border-zinc-800 rounded-lg p-4">
+                    <div className="flex justify-between items-center mb-2">
+                      <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-wider">Mongoose Schema Parsing Sandbox</h3>
+                      <button
+                        type="button"
+                        onClick={handleParseMongoose}
+                        disabled={isMongooseParseInvalid}
+                        className="flex items-center gap-1 px-3 py-1 rounded bg-zinc-900 hover:bg-zinc-850 text-zinc-50 border border-zinc-800 text-[10px] font-bold disabled:opacity-30 transition-opacity"
+                      >
+                        <Code className="w-3 h-3" />
+                        Parse Sandbox Input
+                      </button>
+                    </div>
+                    <textarea
+                      rows={4}
+                      value={mongooseInput}
+                      onChange={(e) => setMongooseInput(e.target.value)}
+                      placeholder="const ResidentSchema = new Schema({&#10;  memberId: Number,&#10;  personalInfo: { firstName: String, lastName: String },&#10;  verified: { type: Boolean, default: false }&#10;});"
+                      className="w-full bg-zinc-950 border border-zinc-800 rounded p-3 text-[10px] font-mono text-zinc-300 outline-none resize-none"
+                    />
                   </div>
-                  <textarea
-                    rows={4}
-                    value={mongooseInput}
-                    onChange={(e) => setMongooseInput(e.target.value)}
-                    placeholder="const ResidentSchema = new Schema({&#10;  memberId: Number,&#10;  personalInfo: { firstName: String, lastName: String },&#10;  verified: { type: Boolean, default: false }&#10;});"
-                    className="w-full bg-zinc-950 border border-zinc-800 rounded p-3 text-[10px] font-mono text-zinc-300 outline-none resize-none"
-                  />
-                </div>
+                )}
 
                 {/* Mapped Rules Display Grid */}
                 <div className="bg-zinc-900/30 border border-zinc-800 rounded-lg p-4">
