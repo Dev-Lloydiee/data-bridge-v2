@@ -1,0 +1,71 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  /* Premium Light Cream Theme Color Tokens mapped to Tailwind standard names */
+  --color-zinc-950: #FAF8F2; /* Warm Cream/Alabaster primary background canvas */
+  --color-zinc-900: #FFFFFF; /* Pure White card container background */
+  --color-zinc-850: #EBE6DC; /* Hover state background */
+  --color-zinc-800: #E6DFD4; /* Soft warm gray thin borders */
+  --color-zinc-700: #DDD6C7; /* Active/focus state borders */
+  --color-zinc-500: #7A7266; /* Secondary helper text label colors */
+  --color-zinc-400: #5C5448; /* Accent secondary copy */
+  --color-zinc-200: #2C261F; /* Primary header titles / active nav items */
+  --color-zinc-100: #1C1710; /* Dark charcoal/off-black body text copy */
+  --color-zinc-50: #0C0A07;  /* Pure dark warm black text highlights */
+  --color-zinc-300: #3E3830; /* Medium dark charcoal/brown text fallback */
+  --color-zinc-350: #4D453B; /* Medium charcoal/brown text fallback */
+
+  /* Technical signals */
+  --color-blue-500: #1E2E4A; /* Reassured dark indigo/ink blue instead of neon blue */
+  --color-blue-600: #142135;
+  --color-green-500: #2E5C3B; /* Reassuring technical forest green */
+  --color-green-600: #204129;
+  --color-orange-500: #B5601F; /* Refined terracotta orange */
+  --color-orange-600: #934C15;
+  --color-red-500: #9C2C24; /* Deep technical brick red */
+  --color-red-600: #7D211A;
+}
+
+@layer base {
+  body {
+    background-color: #FAF8F2;
+    color: #1C1710;
+  }
+}
+
+/* Custom premium scrollbar for Light Cream Theme */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #FAF8F2;
+}
+::-webkit-scrollbar-thumb {
+  background: #E6DFD4;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #DDD6C7;
+}
+
+/* Disable focus highlights and outlines globally */
+*,
+*:focus,
+*:focus-visible,
+button:focus,
+input:focus,
+select:focus,
+textarea:focus,
+svg:focus,
+path:focus,
+[tabindex]:focus,
+.recharts-wrapper:focus,
+.recharts-surface:focus,
+.recharts-legend-item:focus {
+  outline: none !important;
+  box-shadow: none !important;
+}

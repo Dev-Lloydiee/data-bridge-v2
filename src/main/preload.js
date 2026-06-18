@@ -1,6 +1,28 @@
-import { contextBridge } from 'electron';
+const { contextBridge, ipcRenderer } = require('electron');
 
-// Expose an empty bridge pattern for Task 1.1
 contextBridge.exposeInMainWorld('electronAPI', {
-  // APIs will be added here in subsequent phases
+  // Connectors IPC Interface
+  listConnectors: () => ipcRenderer.invoke('connectors:list'),
+  saveConnector: (connector) => ipcRenderer.invoke('connectors:save', connector),
+  deleteConnector: (id) => ipcRenderer.invoke('connectors:delete', id),
+  testConnector: (config) => ipcRenderer.invoke('connectors:test', config),
+
+  // Pipelines IPC Interface
+  listPipelines: () => ipcRenderer.invoke('pipelines:list'),
+  savePipeline: (pipeline) => ipcRenderer.invoke('pipelines:save', pipeline),
+  deletePipeline: (id) => ipcRenderer.invoke('pipelines:delete', id),
+  togglePipeline: (id) => ipcRenderer.invoke('pipelines:toggle', id),
+  inspectSchema: (connectorId, entity) => ipcRenderer.invoke('pipelines:inspect-schema', connectorId, entity),
+  autoMatch: (localColumns, cloudPaths) => ipcRenderer.invoke('pipelines:auto-match', localColumns, cloudPaths),
+
+  // Telemetry & Log Streams
+  getTelemetryLogs: (limit) => ipcRenderer.invoke('telemetry:get-logs', limit),
+  onLogStream: (callback) => {
+    const subscription = (event, log) => callback(log);
+    ipcRenderer.on('telemetry:log-stream', subscription);
+    // Return unsubscribe function
+    return () => {
+      ipcRenderer.removeListener('telemetry:log-stream', subscription);
+    };
+  }
 });

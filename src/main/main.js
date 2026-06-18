@@ -1,18 +1,21 @@
-import { app, BrowserWindow, session } from 'electron';
+import { app, BrowserWindow, session, ipcMain, Menu } from 'electron';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { initDatabase } from './database/dbManager.js';
-import { initCryptography } from './security/cryptoManager.js';
+import { initDatabase, getDatabase } from './database/dbManager.js';
+import { initCryptography, encryptConfig, decryptConfig } from './security/cryptoManager.js';
+import { autoMatchSchemas } from './transformer/autoMatcher.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 let mainWindow = null;
+let orchestrator = null;
+let db = null;
 
 function createWindow() {
   mainWindow = new BrowserWindow({
-    width: 1200,
-    height: 800,
+    width: 1300,
+    height: 900,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -21,8 +24,17 @@ function createWindow() {
     }
   });
 
-  // Load the static placeholder index.html
-  mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
+  // Remove default builder menu bar
+  mainWindow.setMenu(null);
+
+  // Load Vite dev server URL if in development, otherwise load compiled production build index.html
+  if (!app.isPackaged) {
+    mainWindow.loadURL('http://localhost:5173');
+    mainWindow.webContents.openDevTools();
+  } else {
+    // If packaged or not running under dev server, load from the output dist/renderer folder
+    mainWindow.loadFile(path.join(__dirname, '../../dist/renderer/index.html'));
+  }
 
   // Prevent renderer from navigating to external URLs
   mainWindow.webContents.on('will-navigate', (event, url) => {
@@ -39,8 +51,179 @@ function createWindow() {
   });
 }
 
-// Set up Content Security Policy (CSP) header filter
+// Register IPC handlers
+function registerIpcHandlers() {
+  // --- Connectors IPC ---
+  ipcMain.handle('connectors:list', async () => {
+    const rows = db.prepare('SELECT id, name, db_type, encrypted_config_json FROM db_connectors').all();
+    return rows.map(r => {
+      let config = {};
+      try {
+        config = JSON.parse(decryptConfig(r.encrypted_config_json));
+        // Mask passwords/secrets for security when returning list
+        if (config.password) config.password = '********';
+      } catch (e) {
+        // ignore
+      }
+      return { id: r.id, name: r.name, db_type: r.db_type, config };
+    });
+  });
+
+  ipcMain.handle('connectors:save', async (event, connector) => {
+    const { id, name, db_type, config } = connector;
+    
+    // If password is masked, retrieve the existing password from database
+    if (config.password === '********') {
+      const existing = db.prepare('SELECT encrypted_config_json FROM db_connectors WHERE id = ?').get(id);
+      if (existing) {
+        try {
+          const decrypted = JSON.parse(decryptConfig(existing.encrypted_config_json));
+          config.password = decrypted.password;
+        } catch (e) {
+          // ignore
+        }
+      }
+    }
+
+    const encrypted = encryptConfig(JSON.stringify(config));
+    db.prepare(`
+      INSERT INTO db_connectors (id, name, db_type, encrypted_config_json)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        name = excluded.name,
+        db_type = excluded.db_type,
+        encrypted_config_json = excluded.encrypted_config_json
+    `).run(id, name, db_type, encrypted);
+
+    return { success: true };
+  });
+
+  ipcMain.handle('connectors:delete', async (event, id) => {
+    // Check if any pipeline uses this connector
+    const used = db.prepare('SELECT pipeline_id FROM sync_pipelines WHERE source_connector_id = ? OR target_connector_id = ?').get(id, id);
+    if (used) {
+      throw new Error('Connector is currently in use by an active pipeline and cannot be deleted.');
+    }
+    db.prepare('DELETE FROM db_connectors WHERE id = ?').run(id);
+    return true;
+  });
+
+  ipcMain.handle('connectors:test', async (event, connector) => {
+    const { db_type, config } = connector;
+    try {
+      const { PipelineOrchestrator } = await import('./orchestrator/pipelineOrchestrator.js');
+      const tempOrch = new PipelineOrchestrator(db);
+      const adapter = await tempOrch._createAdapter(db_type);
+      await adapter.connect(config);
+      await adapter.disconnect();
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: error.message };
+    }
+  });
+
+  // --- Pipelines IPC ---
+  ipcMain.handle('pipelines:list', async () => {
+    return db.prepare('SELECT * FROM sync_pipelines').all();
+  });
+
+  ipcMain.handle('pipelines:save', async (event, pipeline) => {
+    const {
+      pipeline_id, name, sync_direction, source_connector_id, target_connector_id,
+      local_entity, cloud_entity, mapping_rules_json, conflict_policy, sync_interval_ms, is_active
+    } = pipeline;
+
+    // Check if pipeline is already running, if so stop it first to apply changes
+    if (orchestrator.activePipelines.has(pipeline_id)) {
+      await orchestrator.stopPipeline(pipeline_id);
+    }
+
+    db.prepare(`
+      INSERT INTO sync_pipelines (
+        pipeline_id, name, sync_direction, source_connector_id, target_connector_id,
+        local_entity, cloud_entity, mapping_rules_json, conflict_policy, sync_interval_ms, is_active
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(pipeline_id) DO UPDATE SET
+        name = excluded.name,
+        sync_direction = excluded.sync_direction,
+        source_connector_id = excluded.source_connector_id,
+        target_connector_id = excluded.target_connector_id,
+        local_entity = excluded.local_entity,
+        cloud_entity = excluded.cloud_entity,
+        mapping_rules_json = excluded.mapping_rules_json,
+        conflict_policy = excluded.conflict_policy,
+        sync_interval_ms = excluded.sync_interval_ms,
+        is_active = excluded.is_active
+    `).run(
+      pipeline_id, name, sync_direction, source_connector_id, target_connector_id,
+      local_entity, cloud_entity, mapping_rules_json, conflict_policy, sync_interval_ms || 30000, is_active
+    );
+
+    // If active, start it up in the orchestrator
+    if (is_active === 1) {
+      await orchestrator.startPipeline(pipeline_id);
+    }
+
+    return { success: true };
+  });
+
+  ipcMain.handle('pipelines:delete', async (event, id) => {
+    if (orchestrator.activePipelines.has(id)) {
+      await orchestrator.stopPipeline(id);
+    }
+    db.prepare('DELETE FROM sync_pipelines WHERE pipeline_id = ?').run(id);
+    return true;
+  });
+
+  ipcMain.handle('pipelines:toggle', async (event, id) => {
+    const row = db.prepare('SELECT is_active FROM sync_pipelines WHERE pipeline_id = ?').get(id);
+    if (!row) throw new Error('Pipeline not found.');
+
+    const newActive = row.is_active === 1 ? 0 : 1;
+    db.prepare('UPDATE sync_pipelines SET is_active = ? WHERE pipeline_id = ?').run(newActive, id);
+
+    if (newActive === 1) {
+      await orchestrator.startPipeline(id);
+    } else {
+      await orchestrator.stopPipeline(id);
+    }
+
+    return newActive === 1;
+  });
+
+  ipcMain.handle('pipelines:inspect-schema', async (event, connectorId, entity) => {
+    const connector = db.prepare('SELECT db_type, encrypted_config_json FROM db_connectors WHERE id = ?').get(connectorId);
+    if (!connector) throw new Error('Connector not found.');
+
+    const config = JSON.parse(decryptConfig(connector.encrypted_config_json));
+    const adapter = await orchestrator._createAdapter(connector.db_type);
+    
+    await adapter.connect(config);
+    try {
+      const schema = await adapter.inspectSchema(entity);
+      return schema;
+    } finally {
+      await adapter.disconnect();
+    }
+  });
+
+  ipcMain.handle('pipelines:auto-match', async (event, localColumns, cloudPaths) => {
+    return autoMatchSchemas(localColumns, cloudPaths);
+  });
+
+  // --- Telemetry IPC ---
+  ipcMain.handle('telemetry:get-logs', async (event, limit = 50) => {
+    return db.prepare(`
+      SELECT * FROM sync_telemetry_logs 
+      ORDER BY log_id DESC 
+      LIMIT ?
+    `).all(limit);
+  });
+}
+
 app.whenReady().then(async () => {
+  Menu.setApplicationMenu(null);
   // Initialize Cryptography Engine
   try {
     await initCryptography();
@@ -48,20 +231,41 @@ app.whenReady().then(async () => {
     console.error('[Main] Failed to initialize cryptography manager:', error);
   }
 
-  // Initialize the SQLite State Engine
+  // Initialize SQLite State Engine
   try {
-    initDatabase();
+    db = initDatabase();
+    
+    // Initialize Orchestrator Loop
+    const { PipelineOrchestrator } = await import('./orchestrator/pipelineOrchestrator.js');
+    orchestrator = new PipelineOrchestrator(db);
+
+    // Register IPC channels
+    registerIpcHandlers();
+
+    // Auto-start active pipelines
+    const activePipelines = db.prepare('SELECT pipeline_id FROM sync_pipelines WHERE is_active = 1').all();
+    for (const p of activePipelines) {
+      try {
+        await orchestrator.startPipeline(p.pipeline_id);
+      } catch (err) {
+        console.error(`[Main] Failed to auto-start pipeline ${p.pipeline_id}:`, err.message);
+      }
+    }
   } catch (error) {
-    console.error('[Main] Failed to initialize state engine database:', error);
+    console.error('[Main] Failed to initialize state engine:', error);
   }
 
+  // Configure CSP headers
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    const isDev = !app.isPackaged;
+    const cspStr = isDev
+      ? "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws://localhost:5173 http://localhost:5173"
+      : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'";
+
     callback({
       responseHeaders: {
         ...details.responseHeaders,
-        'Content-Security-Policy': [
-          "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'"
-        ]
+        'Content-Security-Policy': [cspStr]
       }
     });
   });
@@ -75,7 +279,10 @@ app.whenReady().then(async () => {
   });
 });
 
-app.on('window-all-closed', () => {
+app.on('window-all-closed', async () => {
+  if (orchestrator) {
+    await orchestrator.stopAll();
+  }
   if (process.platform !== 'darwin') {
     app.quit();
   }

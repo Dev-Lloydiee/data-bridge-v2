@@ -457,5 +457,28 @@ export class PipelineOrchestrator {
     } catch (e) {
       console.error('[Orchestrator] Failed to log telemetry:', e.message);
     }
+
+    // Broadcast log stream to Electron renderer process(es)
+    try {
+      import('electron').then(({ BrowserWindow }) => {
+        const windows = BrowserWindow.getAllWindows();
+        const payload = {
+          pipelineId,
+          direction,
+          recordsProcessed,
+          durationMs,
+          status,
+          errorMessage,
+          timestamp: new Date().toISOString()
+        };
+        for (const win of windows) {
+          win.webContents.send('telemetry:log-stream', payload);
+        }
+      }).catch(() => {
+        // standalone test context, ignore
+      });
+    } catch (err) {
+      // ignore
+    }
   }
 }

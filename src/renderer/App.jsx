@@ -1,0 +1,1261 @@
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  Database,
+  Activity,
+  Shuffle,
+  Terminal,
+  Settings,
+  Plus,
+  Trash2,
+  Check,
+  AlertCircle,
+  ArrowRight,
+  Search,
+  Code,
+  Sparkles,
+  RefreshCw,
+  Power,
+  ChevronRight,
+  HelpCircle
+} from 'lucide-react';
+import {
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  Tooltip,
+  CartesianGrid
+} from 'recharts';
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState('dashboard');
+  const [systemActive, setSystemActive] = useState(true);
+
+  // States
+  const [connectors, setConnectors] = useState([]);
+  const [pipelines, setPipelines] = useState([]);
+  const [telemetryLogs, setTelemetryLogs] = useState([]);
+  const [throughputData, setThroughputData] = useState([]);
+
+  // Form states
+  const [connectorForm, setConnectorForm] = useState({
+    id: '',
+    name: '',
+    db_type: 'postgres',
+    config: {}
+  });
+  const [isEditingConnector, setIsEditingConnector] = useState(false);
+  const [testResult, setTestResult] = useState(null);
+  const [testLoading, setTestLoading] = useState(false);
+
+  const [pipelineForm, setPipelineForm] = useState({
+    pipeline_id: '',
+    name: '',
+    sync_direction: 'local-to-cloud',
+    source_connector_id: '',
+    target_connector_id: '',
+    local_entity: '',
+    cloud_entity: '',
+    conflict_policy: 'last-write-wins',
+    sync_interval_ms: 10000,
+    mapping_rules: [],
+    is_active: 1
+  });
+  const [mappingInput, setMappingInput] = useState({ localField: '', cloudField: '' });
+  const [mongooseInput, setMongooseInput] = useState('');
+  const [sourceSchema, setSourceSchema] = useState([]);
+  const [targetSchema, setTargetSchema] = useState([]);
+  const [schemaLoading, setSchemaLoading] = useState(false);
+
+  const [logFilter, setLogFilter] = useState('ALL');
+  const terminalEndRef = useRef(null);
+
+  // Load baseline data on mount
+  useEffect(() => {
+    loadConnectors();
+    loadPipelines();
+    loadTelemetryLogs();
+
+    // Subscribe to live log telemetry
+    const unsubscribe = window.electronAPI.onLogStream((log) => {
+      // Append raw log to trace list
+      setTelemetryLogs(prev => [log, ...prev].slice(0, 150));
+
+      // Append throughput chart tick
+      const timeStr = new Date(log.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      setThroughputData(prev => {
+        const next = [...prev, { time: timeStr, records: log.recordsProcessed, latency: log.durationMs }];
+        return next.slice(-20); // Keep rolling 20 ticks
+      });
+    });
+
+    return () => {
+      unsubscribe();
+    };
+  }, []);
+
+  // Auto scroll logs
+  useEffect(() => {
+    if (activeTab === 'logs' && terminalEndRef.current) {
+      terminalEndRef.current.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [telemetryLogs, activeTab]);
+
+  const loadConnectors = async () => {
+    try {
+      const data = await window.electronAPI.listConnectors();
+      setConnectors(data);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const loadPipelines = async () => {
+    try {
+      const data = await window.electronAPI.listPipelines();
+      setPipelines(data);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const loadTelemetryLogs = async () => {
+    try {
+      const data = await window.electronAPI.getTelemetryLogs(50);
+      setTelemetryLogs(data);
+      // Generate dummy chart history from existing logs
+      const chartHist = data
+        .slice()
+        .reverse()
+        .map(l => {
+          const time = new Date(l.executed_at || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+          return { time, records: l.records_processed, latency: l.execution_duration_ms };
+        });
+      setThroughputData(chartHist);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  // --- Connector operations ---
+  const handleTestConnector = async () => {
+    setTestLoading(true);
+    setTestResult(null);
+    try {
+      const result = await window.electronAPI.testConnector({
+        db_type: connectorForm.db_type,
+        config: connectorForm.config
+      });
+      setTestResult(result);
+    } catch (err) {
+      setTestResult({ success: false, error: err.message });
+    } finally {
+      setTestLoading(false);
+    }
+  };
+
+  const handleSaveConnector = async (e) => {
+    e.preventDefault();
+    if (!connectorForm.name) return;
+    const cid = connectorForm.id || 'conn_' + Math.random().toString(36).substring(2, 9);
+    try {
+      await window.electronAPI.saveConnector({
+        ...connectorForm,
+        id: cid
+      });
+      loadConnectors();
+      setConnectorForm({ id: '', name: '', db_type: 'postgres', config: {} });
+      setIsEditingConnector(false);
+      setTestResult(null);
+    } catch (err) {
+      alert('Error saving connector: ' + err.message);
+    }
+  };
+
+  const handleDeleteConnector = async (id) => {
+    if (!confirm('Are you sure you want to delete this database connector pool?')) return;
+    try {
+      await window.electronAPI.deleteConnector(id);
+      loadConnectors();
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
+  // --- Pipeline operations ---
+  const handleTogglePipeline = async (id) => {
+    try {
+      await window.electronAPI.togglePipeline(id);
+      loadPipelines();
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
+  const handleDeletePipeline = async (id) => {
+    if (!confirm('Are you sure you want to delete this pipeline?')) return;
+    try {
+      await window.electronAPI.deletePipeline(id);
+      loadPipelines();
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
+  const handleLoadSchemas = async () => {
+    if (!pipelineForm.source_connector_id || !pipelineForm.target_connector_id) {
+      alert('Please select both source and target connectors.');
+      return;
+    }
+    if (!pipelineForm.local_entity || !pipelineForm.cloud_entity) {
+      alert('Please specify both local table and cloud collection targets.');
+      return;
+    }
+
+    setSchemaLoading(true);
+    try {
+      // Find connectors db_types
+      const srcConn = connectors.find(c => c.id === pipelineForm.source_connector_id);
+      const tgtConn = connectors.find(c => c.id === pipelineForm.target_connector_id);
+
+      // Local is relational type, Cloud is document type
+      const localConnId = srcConn && ['mssql', 'postgres'].includes(srcConn.db_type) ? srcConn.id : tgtConn.id;
+      const cloudConnId = srcConn && ['mongodb', 'firestore', 'firebase_rtdb'].includes(srcConn.db_type) ? srcConn.id : tgtConn.id;
+
+      const localCols = await window.electronAPI.inspectSchema(localConnId, pipelineForm.local_entity);
+      const cloudFields = await window.electronAPI.inspectSchema(cloudConnId, pipelineForm.cloud_entity);
+
+      setSourceSchema(localCols.map(c => c.column));
+      setTargetSchema(cloudFields.map(f => f.column));
+    } catch (err) {
+      alert('Failed to introspect schemas: ' + err.message);
+    } finally {
+      setSchemaLoading(false);
+    }
+  };
+
+  const handleAutoMatch = async () => {
+    if (sourceSchema.length === 0 || targetSchema.length === 0) {
+      alert('Please load schemas first.');
+      return;
+    }
+    try {
+      const suggestions = await window.electronAPI.autoMatch(sourceSchema, targetSchema);
+      setPipelineForm(prev => ({
+        ...prev,
+        mapping_rules: suggestions
+      }));
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
+  const handleParseMongoose = () => {
+    if (!mongooseInput) return;
+    // Simple stateful parse
+    const clean = mongooseInput.replace(/\/\*[\s\S]*?\*\/|([^\\:]|^)\/\/.*$/gm, '');
+    const paths = [];
+    const stack = [];
+    const lines = clean.split('\n');
+
+    for (const line of lines) {
+      const trim = line.trim();
+      if (trim.includes('{')) {
+        const match = trim.match(/([a-zA-Z0-9_]+)\s*:\s*\{/);
+        if (match) stack.push(match[1]);
+      } else if (trim.includes('}')) {
+        stack.pop();
+      } else {
+        const match = trim.match(/([a-zA-Z0-9_]+)\s*:\s*([a-zA-Z0-9_\[]+)/);
+        if (match) {
+          paths.push([...stack, match[1]].join('.'));
+        }
+      }
+    }
+
+    if (paths.length > 0) {
+      setTargetSchema(paths);
+      alert(`Parsed ${paths.length} fields from Mongoose Schema definition!`);
+    } else {
+      alert('Failed to parse fields. Make sure the mongoose code is formatted as key: Type.');
+    }
+  };
+
+  const handleSavePipeline = async (e) => {
+    e.preventDefault();
+    const { name, source_connector_id, target_connector_id, local_entity, cloud_entity, mapping_rules } = pipelineForm;
+    if (!name || !source_connector_id || !target_connector_id || !local_entity || !cloud_entity) {
+      alert('Please fill out all required pipeline parameters.');
+      return;
+    }
+    if (mapping_rules.length === 0) {
+      alert('Please define at least one schema attribute mapping rule.');
+      return;
+    }
+
+    const pid = pipelineForm.pipeline_id || 'pipe_' + Math.random().toString(36).substring(2, 9);
+    try {
+      await window.electronAPI.savePipeline({
+        ...pipelineForm,
+        pipeline_id: pid,
+        mapping_rules_json: JSON.stringify(mapping_rules)
+      });
+      loadPipelines();
+      setPipelineForm({
+        pipeline_id: '',
+        name: '',
+        sync_direction: 'local-to-cloud',
+        source_connector_id: '',
+        target_connector_id: '',
+        local_entity: '',
+        cloud_entity: '',
+        conflict_policy: 'last-write-wins',
+        sync_interval_ms: 10000,
+        mapping_rules: [],
+        is_active: 1
+      });
+      setSourceSchema([]);
+      setTargetSchema([]);
+      setMongooseInput('');
+    } catch (err) {
+      alert('Error saving pipeline: ' + err.message);
+    }
+  };
+
+  // Math/Metrics helpers
+  const totalProcessed = telemetryLogs.reduce((acc, curr) => acc + (curr.records_processed || 0), 0);
+  const avgDuration = telemetryLogs.length > 0
+    ? Math.round(telemetryLogs.reduce((acc, curr) => acc + (curr.execution_duration_ms || 0), 0) / telemetryLogs.length)
+    : 0;
+  const haltedCount = pipelines.filter(p => p.is_active === 1 && telemetryLogs.find(l => l.pipeline_id === p.pipeline_id)?.status === 'ERROR').length;
+  const activePipelinesCount = pipelines.filter(p => p.is_active === 1).length;
+
+  let systemStatusText = 'Standby';
+  let systemStatusBg = 'bg-zinc-500';
+  let isSystemBlinking = false;
+
+  if (!systemActive) {
+    systemStatusText = 'Halted';
+    systemStatusBg = 'bg-orange-500';
+    isSystemBlinking = false;
+  } else if (connectors.length === 0) {
+    systemStatusText = 'No Pools';
+    systemStatusBg = 'bg-zinc-400';
+    isSystemBlinking = false;
+  } else if (activePipelinesCount === 0) {
+    systemStatusText = 'Standby';
+    systemStatusBg = 'bg-blue-500';
+    isSystemBlinking = false;
+  } else if (haltedCount > 0) {
+    systemStatusText = 'Faulted';
+    systemStatusBg = 'bg-red-500';
+    isSystemBlinking = true;
+  } else {
+    systemStatusText = 'Syncing';
+    systemStatusBg = 'bg-green-500';
+    isSystemBlinking = true;
+  }
+
+  // Header status indicator
+  let headerDotColor = 'bg-zinc-400';
+  let headerText = 'No Connectors';
+  let isHeaderPing = false;
+
+  if (!systemActive) {
+    headerDotColor = 'bg-orange-400';
+    headerText = 'Engine Offline';
+    isHeaderPing = false;
+  } else if (connectors.length === 0) {
+    headerDotColor = 'bg-zinc-400';
+    headerText = 'No Connectors';
+    isHeaderPing = false;
+  } else if (activePipelinesCount === 0) {
+    headerDotColor = 'bg-blue-400';
+    headerText = 'Standby Nodes';
+    isHeaderPing = true;
+  } else if (haltedCount > 0) {
+    headerDotColor = 'bg-red-500';
+    headerText = `${haltedCount} Faulted Link(s)`;
+    isHeaderPing = true;
+  } else {
+    headerDotColor = 'bg-green-500';
+    headerText = `${activePipelinesCount} Nodes Active`;
+    isHeaderPing = true;
+  }
+
+  return (
+    <div className="flex flex-col h-screen w-screen bg-zinc-950 text-zinc-50 overflow-hidden">
+      {/* Horizontal Header / Navigation Bar */}
+      <header className="h-12 border-b border-zinc-800 bg-zinc-900/40 flex items-center justify-between px-4 select-none shrink-0">
+        <div className="flex items-center gap-6">
+          <div className="flex items-center gap-2">
+            <Shuffle className="w-4 h-4 text-blue-500 animate-pulse" />
+            <span className="font-bold tracking-tight text-xs text-zinc-200">DATA BRIDGE V2</span>
+          </div>
+
+          <nav className="flex items-center gap-1">
+            <button
+              onClick={() => setActiveTab('dashboard')}
+              className={`flex items-center gap-2 px-3 py-1.5 text-xs font-semibold rounded transition-colors ${
+                activeTab === 'dashboard'
+                  ? 'bg-zinc-850 text-zinc-50 font-bold'
+                  : 'text-zinc-500 hover:bg-zinc-850/50 hover:text-zinc-100'
+              }`}
+            >
+              <Activity className="w-3.5 h-3.5" />
+              Dashboard
+            </button>
+            <button
+              onClick={() => setActiveTab('connectors')}
+              className={`flex items-center gap-2 px-3 py-1.5 text-xs font-semibold rounded transition-colors ${
+                activeTab === 'connectors'
+                  ? 'bg-zinc-850 text-zinc-50 font-bold'
+                  : 'text-zinc-500 hover:bg-zinc-850/50 hover:text-zinc-100'
+              }`}
+            >
+              <Database className="w-3.5 h-3.5" />
+              Connectors
+            </button>
+            <button
+              onClick={() => setActiveTab('pipelines')}
+              className={`flex items-center gap-2 px-3 py-1.5 text-xs font-semibold rounded transition-colors ${
+                activeTab === 'pipelines'
+                  ? 'bg-zinc-850 text-zinc-50 font-bold'
+                  : 'text-zinc-500 hover:bg-zinc-850/50 hover:text-zinc-100'
+              }`}
+            >
+              <Shuffle className="w-3.5 h-3.5" />
+              Pipelines
+            </button>
+            <button
+              onClick={() => setActiveTab('logs')}
+              className={`flex items-center gap-2 px-3 py-1.5 text-xs font-semibold rounded transition-colors ${
+                activeTab === 'logs'
+                  ? 'bg-zinc-850 text-zinc-50 font-bold'
+                  : 'text-zinc-500 hover:bg-zinc-850/50 hover:text-zinc-100'
+              }`}
+            >
+              <Terminal className="w-3.5 h-3.5" />
+              Live Logs
+            </button>
+          </nav>
+        </div>
+
+        {/* Right Action Switchboard */}
+        <div className="flex items-center gap-4">
+          <div className="flex items-center gap-2 border-r border-zinc-800 pr-4 select-none">
+            <span className="relative flex h-1.5 w-1.5">
+              {isHeaderPing && (
+                <span className={`animate-ping absolute inline-flex h-full w-full rounded-full ${headerDotColor} opacity-75`}></span>
+              )}
+              <span className={`relative inline-flex rounded-full h-1.5 w-1.5 ${headerDotColor}`}></span>
+            </span>
+            <span className="text-[10px] text-zinc-400 font-semibold tracking-tight">{headerText}</span>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
+              systemActive ? 'bg-green-950 text-green-400 border border-green-900/30' : 'bg-zinc-800 text-zinc-400 border border-zinc-700/30'
+            }`}>
+              {systemActive ? 'ACTIVE' : 'HALTED'}
+            </span>
+            <button
+              onClick={() => setSystemActive(!systemActive)}
+              className={`flex items-center justify-center gap-1.5 px-3 py-1.5 rounded text-xs font-bold transition-all border ${
+                systemActive
+                  ? 'bg-red-950/20 text-red-500 hover:bg-red-950/40 border-red-900/50'
+                  : 'bg-green-950/20 text-green-500 hover:bg-green-950/40 border-green-900/50'
+              }`}
+            >
+              <Power className="w-3.5 h-3.5" />
+              {systemActive ? 'Halt Engine' : 'Resume Engine'}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Panel Viewport */}
+      <main className="flex-1 flex flex-col bg-zinc-950 overflow-hidden">
+        {/* Dynamic Canvas Container */}
+        <div className="flex-1 overflow-y-auto p-4">
+          {/* TAB 1: DASHBOARD */}
+          {activeTab === 'dashboard' && (
+            <div className="flex flex-col gap-4">
+              {/* Telemetry Grid */}
+              <div className="grid grid-cols-4 gap-4 select-none">
+                <div className="bg-zinc-900/40 border border-zinc-800 rounded-lg p-4 flex flex-col justify-between">
+                  <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Status Indicator</span>
+                  <div className="flex items-center gap-2 mt-2">
+                    <span className="relative flex h-2 w-2">
+                      {isSystemBlinking && (
+                        <span className={`animate-ping absolute inline-flex h-full w-full rounded-full ${systemStatusBg} opacity-75`}></span>
+                      )}
+                      <span className={`relative inline-flex rounded-full h-2 w-2 ${systemStatusBg}`}></span>
+                    </span>
+                    <span className="text-sm font-bold text-zinc-200">{systemStatusText}</span>
+                  </div>
+                </div>
+                <div className="bg-zinc-900/40 border border-zinc-800 rounded-lg p-4 flex flex-col justify-between">
+                  <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Total Transferred</span>
+                  <span className="text-2xl font-black mt-2 text-zinc-100">{totalProcessed} <span className="text-xs text-zinc-500 font-normal">recs</span></span>
+                </div>
+                <div className="bg-zinc-900/40 border border-zinc-800 rounded-lg p-4 flex flex-col justify-between">
+                  <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Avg Query Latency</span>
+                  <span className="text-2xl font-black mt-2 text-zinc-100">{avgDuration} <span className="text-xs text-zinc-500 font-normal">ms</span></span>
+                </div>
+                <div className="bg-zinc-900/40 border border-zinc-800 rounded-lg p-4 flex flex-col justify-between">
+                  <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Halted / Failures</span>
+                  <span className={`text-2xl font-black mt-2 ${haltedCount > 0 ? 'text-red-500' : 'text-zinc-100'}`}>{haltedCount}</span>
+                </div>
+              </div>
+
+              {/* Chart */}
+              <div className="bg-zinc-900/30 border border-zinc-800 rounded-lg p-4">
+                <h3 className="text-xs font-bold text-zinc-400 mb-4 uppercase tracking-wider">Throughput Timeline (Records / Second)</h3>
+                <div className="h-64 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart data={throughputData}>
+                      <defs>
+                        <linearGradient id="colorRecs" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="#1E2E4A" stopOpacity={0.15}/>
+                          <stop offset="95%" stopColor="#1E2E4A" stopOpacity={0}/>
+                        </linearGradient>
+                      </defs>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#E6DFD4" />
+                      <XAxis dataKey="time" stroke="#7A7266" fontSize={10} />
+                      <YAxis stroke="#7A7266" fontSize={10} />
+                      <Tooltip contentStyle={{ backgroundColor: '#FFFFFF', border: '1px solid #E6DFD4', borderRadius: '4px' }} labelStyle={{ color: '#7A7266', fontSize: '10px' }} itemStyle={{ color: '#1C1710', fontSize: '12px' }} />
+                      <Area type="monotone" dataKey="records" stroke="#1E2E4A" fillOpacity={1} fill="url(#colorRecs)" strokeWidth={1.5} name="Records Synced" />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+
+              {/* Active Pipeline Dashboard List */}
+              <div className="bg-zinc-900/30 border border-zinc-800 rounded-lg p-4">
+                <h3 className="text-xs font-bold text-zinc-400 mb-4 uppercase tracking-wider">Synchronizer Pipeline Threads</h3>
+                <div className="flex flex-col gap-2">
+                  {pipelines.length === 0 ? (
+                    <div className="bg-zinc-950/20 border border-zinc-800 rounded-lg p-5 flex flex-col items-center justify-center text-center gap-3">
+                      <div className="p-3 bg-zinc-900 border border-zinc-800 rounded-full text-zinc-400">
+                        <Shuffle className="w-5 h-5 text-blue-500 animate-pulse" />
+                      </div>
+                      <div>
+                        <h4 className="text-xs font-bold text-zinc-250 uppercase tracking-wider">Awaiting Sync Pipelines</h4>
+                        <p className="text-[11px] text-zinc-500 mt-1 max-w-sm mx-auto leading-normal">
+                          No pipeline threads are currently configured. Follow these steps to map and synchronize data:
+                        </p>
+                      </div>
+                      <div className="flex gap-2 text-[10px] text-zinc-400 font-bold uppercase tracking-wide mt-2">
+                        <span className="px-2 py-0.5 bg-zinc-900 border border-zinc-800 rounded">1. Connect Pools</span>
+                        <span className="px-2 py-0.5 bg-zinc-900 border border-zinc-800 rounded">2. Map Fields</span>
+                        <span className="px-2 py-0.5 bg-zinc-900 border border-zinc-800 rounded">3. Start Sync</span>
+                      </div>
+                    </div>
+                  ) : (
+                    pipelines.map(p => {
+                      const lastLog = telemetryLogs.find(l => l.pipeline_id === p.pipeline_id);
+                      return (
+                        <div key={p.pipeline_id} className="flex items-center justify-between p-3 bg-zinc-900/60 border border-zinc-800 rounded-md">
+                          <div>
+                            <div className="text-xs font-bold text-zinc-200">{p.name}</div>
+                            <div className="text-[10px] text-zinc-500 mt-1">{p.local_entity} <ArrowRight className="inline w-3 h-3 mx-1" /> {p.cloud_entity}</div>
+                          </div>
+                          <div className="flex items-center gap-4">
+                            <div className="text-right">
+                              <div className="text-[10px] font-bold text-zinc-400">Interval</div>
+                              <div className="text-xs text-zinc-300 font-medium">{p.sync_interval_ms / 1000}s</div>
+                            </div>
+                            <div className="text-right">
+                              <div className="text-[10px] font-bold text-zinc-400">Last Telemetry</div>
+                              <div className="text-xs text-zinc-300 font-medium">
+                                {lastLog ? `${lastLog.records_processed} recs (${lastLog.execution_duration_ms}ms)` : 'n/a'}
+                              </div>
+                            </div>
+                            <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold uppercase ${
+                              p.is_active === 1
+                                ? lastLog?.status === 'ERROR' ? 'bg-red-950 text-red-400' : 'bg-green-950 text-green-400'
+                                : 'bg-zinc-850 text-zinc-500'
+                            }`}>
+                              {p.is_active === 1 ? lastLog?.status === 'ERROR' ? 'Halted' : 'Active' : 'Disabled'}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: CONNECTORS */}
+          {activeTab === 'connectors' && (
+            <div className="grid grid-cols-3 gap-4 items-start">
+              {/* Connector Config Form */}
+              <form onSubmit={handleSaveConnector} className="bg-zinc-900/40 border border-zinc-800 rounded-lg p-4 col-span-1 flex flex-col gap-4">
+                <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-wider">
+                  {isEditingConnector ? 'Edit Connector' : 'Register Connector Pool'}
+                </h3>
+                
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Node Pool Name</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Production_Postgres_Store"
+                    value={connectorForm.name}
+                    onChange={(e) => setConnectorForm(prev => ({ ...prev, name: e.target.value }))}
+                    className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-xs text-zinc-200 outline-none focus:border-blue-500"
+                  />
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Database Type Driver</label>
+                  <select
+                    value={connectorForm.db_type}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setConnectorForm(prev => ({ ...prev, db_type: val, config: {} }));
+                      setTestResult(null);
+                    }}
+                    className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-xs text-zinc-200 outline-none focus:border-blue-500"
+                  >
+                    <option value="postgres">PostgreSQL</option>
+                    <option value="mssql">SQL Server</option>
+                    <option value="mongodb">MongoDB Atlas/Cluster</option>
+                    <option value="firestore">Firebase Firestore</option>
+                    <option value="firebase_rtdb">Firebase Real-time DB</option>
+                  </select>
+                </div>
+
+                {/* DB specific configs */}
+                {['postgres', 'mssql'].includes(connectorForm.db_type) && (
+                  <>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className="col-span-2 flex flex-col gap-1">
+                        <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Host Server</label>
+                        <input
+                          type="text"
+                          placeholder="localhost"
+                          value={connectorForm.config.host || ''}
+                          onChange={(e) => setConnectorForm(prev => ({ ...prev, config: { ...prev.config, host: e.target.value } }))}
+                          className="bg-zinc-950 border border-zinc-800 rounded px-3 py-1.5 text-xs text-zinc-200 outline-none"
+                        />
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Port</label>
+                        <input
+                          type="number"
+                          placeholder={connectorForm.db_type === 'postgres' ? '5432' : '1433'}
+                          value={connectorForm.config.port || ''}
+                          onChange={(e) => setConnectorForm(prev => ({ ...prev, config: { ...prev.config, port: e.target.value } }))}
+                          className="bg-zinc-950 border border-zinc-800 rounded px-3 py-1.5 text-xs text-zinc-200 outline-none"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Target Database</label>
+                      <input
+                        type="text"
+                        placeholder="db_name"
+                        value={connectorForm.config.database || ''}
+                        onChange={(e) => setConnectorForm(prev => ({ ...prev, config: { ...prev.config, database: e.target.value } }))}
+                        className="bg-zinc-950 border border-zinc-800 rounded px-3 py-1.5 text-xs text-zinc-200 outline-none"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="flex flex-col gap-1">
+                        <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Username</label>
+                        <input
+                          type="text"
+                          placeholder="admin"
+                          value={connectorForm.config.username || ''}
+                          onChange={(e) => setConnectorForm(prev => ({ ...prev, config: { ...prev.config, username: e.target.value } }))}
+                          className="bg-zinc-950 border border-zinc-800 rounded px-3 py-1.5 text-xs text-zinc-200 outline-none"
+                        />
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Password</label>
+                        <input
+                          type="password"
+                          placeholder="password"
+                          value={connectorForm.config.password || ''}
+                          onChange={(e) => setConnectorForm(prev => ({ ...prev, config: { ...prev.config, password: e.target.value } }))}
+                          className="bg-zinc-950 border border-zinc-800 rounded px-3 py-1.5 text-xs text-zinc-200 outline-none"
+                        />
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {connectorForm.db_type === 'mongodb' && (
+                  <div className="flex flex-col gap-1.5">
+                    <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Connection URI</label>
+                    <input
+                      type="text"
+                      placeholder="mongodb+srv://admin:pwd@cluster.mongodb.net"
+                      value={connectorForm.config.uri || ''}
+                      onChange={(e) => setConnectorForm(prev => ({ ...prev, config: { ...prev.config, uri: e.target.value } }))}
+                      className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-xs text-zinc-200 outline-none"
+                    />
+                    <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider mt-2">Database Name</label>
+                    <input
+                      type="text"
+                      placeholder="production"
+                      value={connectorForm.config.database || ''}
+                      onChange={(e) => setConnectorForm(prev => ({ ...prev, config: { ...prev.config, database: e.target.value } }))}
+                      className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-xs text-zinc-200 outline-none"
+                    />
+                  </div>
+                )}
+
+                {['firestore', 'firebase_rtdb'].includes(connectorForm.db_type) && (
+                  <>
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Project ID</label>
+                      <input
+                        type="text"
+                        placeholder="my-firebase-project"
+                        value={connectorForm.config.projectId || ''}
+                        onChange={(e) => setConnectorForm(prev => ({ ...prev, config: { ...prev.config, projectId: e.target.value } }))}
+                        className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-xs text-zinc-200 outline-none"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Client Email</label>
+                      <input
+                        type="text"
+                        placeholder="firebase-adminsdk@..."
+                        value={connectorForm.config.clientEmail || ''}
+                        onChange={(e) => setConnectorForm(prev => ({ ...prev, config: { ...prev.config, clientEmail: e.target.value } }))}
+                        className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-xs text-zinc-200 outline-none"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Private Key</label>
+                      <textarea
+                        rows={3}
+                        placeholder="-----BEGIN PRIVATE KEY-----\n..."
+                        value={connectorForm.config.privateKey || ''}
+                        onChange={(e) => setConnectorForm(prev => ({ ...prev, config: { ...prev.config, privateKey: e.target.value } }))}
+                        className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-[10px] font-mono text-zinc-200 outline-none resize-none"
+                      />
+                    </div>
+                    {connectorForm.db_type === 'firebase_rtdb' && (
+                      <div className="flex flex-col gap-1.5">
+                        <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Database URL</label>
+                        <input
+                          type="text"
+                          placeholder="https://databaseName.firebaseio.com"
+                          value={connectorForm.config.databaseURL || ''}
+                          onChange={(e) => setConnectorForm(prev => ({ ...prev, config: { ...prev.config, databaseURL: e.target.value } }))}
+                          className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-xs text-zinc-200 outline-none"
+                        />
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {/* Tester output */}
+                {testResult !== null && (
+                  <div className={`p-2.5 rounded text-xs flex items-start gap-2 ${
+                    testResult.success
+                      ? 'bg-green-950/20 border border-green-900 text-green-400'
+                      : 'bg-red-950/20 border border-red-900 text-red-400'
+                  }`}>
+                    {testResult.success ? <Check className="w-4 h-4 mt-0.5 shrink-0" /> : <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />}
+                    <div>
+                      <div className="font-bold">{testResult.success ? 'Success' : 'Connection Failed'}</div>
+                      <div className="text-[10px] leading-normal mt-0.5">{testResult.success ? 'Database connection pool established successfully.' : testResult.error}</div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Controls */}
+                <div className="grid grid-cols-2 gap-2 mt-2">
+                  <button
+                    className="py-2 rounded text-xs font-semibold bg-zinc-950 hover:bg-zinc-850 border border-zinc-800 text-zinc-50 disabled:opacity-50"
+                  >
+                    {testLoading ? 'Testing...' : 'Test Pool'}
+                  </button>
+                  <button
+                    type="submit"
+                    className="py-2 rounded text-xs font-semibold bg-zinc-900 border border-blue-500 hover:bg-zinc-850 text-zinc-50"
+                  >
+                    {isEditingConnector ? 'Save Changes' : 'Register Pool'}
+                  </button>
+                </div>
+              </form>
+
+              {/* Connector List */}
+              <div className="col-span-2 flex flex-col gap-2">
+                {connectors.length === 0 ? (
+                  <div className="bg-zinc-900/10 border border-zinc-800 rounded-lg p-8 text-center select-none flex flex-col items-center justify-center gap-2">
+                    <Database className="w-6 h-6 text-zinc-500 mb-1" />
+                    <span className="text-xs font-bold text-zinc-200 uppercase tracking-wide">No Connector Pools</span>
+                    <span className="text-[10px] text-zinc-500 max-w-xs leading-normal">Configure database pools on the left to catalog schemas and register targets.</span>
+                  </div>
+                ) : (
+                  connectors.map(c => (
+                    <div key={c.id} className="bg-zinc-900/30 border border-zinc-800 rounded-lg p-3 flex items-center justify-between">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <Database className="w-4 h-4 text-blue-500" />
+                          <span className="text-xs font-bold text-zinc-200">{c.name}</span>
+                          <span className="text-[9px] font-bold bg-zinc-800 text-zinc-400 px-1.5 py-0.5 rounded uppercase">{c.db_type}</span>
+                        </div>
+                        <div className="text-[10px] text-zinc-500 mt-1 mt-1.5 font-mono">
+                          {c.config.host || c.config.uri || c.config.projectId || 'Firebase Service File'}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={() => {
+                            setConnectorForm(c);
+                            setIsEditingConnector(true);
+                          }}
+                          className="p-1.5 rounded hover:bg-zinc-850 text-zinc-500 hover:text-zinc-50"
+                        >
+                          <Settings className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() => handleDeleteConnector(c.id)}
+                          className="p-1.5 rounded hover:bg-red-50 text-zinc-500 hover:text-red-700"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: PIPELINES */}
+          {activeTab === 'pipelines' && (
+            <div className="grid grid-cols-3 gap-4 items-start">
+              {/* Pipeline creator form */}
+              <form onSubmit={handleSavePipeline} className="bg-zinc-900/40 border border-zinc-800 rounded-lg p-4 col-span-1 flex flex-col gap-4">
+                <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-wider">Create Pipeline Link</h3>
+                
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Pipeline Name</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. residents_sync_production"
+                    value={pipelineForm.name}
+                    onChange={(e) => setPipelineForm(prev => ({ ...prev, name: e.target.value }))}
+                    className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-xs text-zinc-200 outline-none focus:border-blue-500"
+                  />
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Source Connector</label>
+                  <select
+                    value={pipelineForm.source_connector_id}
+                    onChange={(e) => setPipelineForm(prev => ({ ...prev, source_connector_id: e.target.value }))}
+                    className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-xs text-zinc-200 outline-none focus:border-blue-500"
+                  >
+                    <option value="">-- Choose Source Database --</option>
+                    {connectors.map(c => (
+                      <option key={c.id} value={c.id}>{c.name} ({c.db_type})</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Target Connector</label>
+                  <select
+                    value={pipelineForm.target_connector_id}
+                    onChange={(e) => setPipelineForm(prev => ({ ...prev, target_connector_id: e.target.value }))}
+                    className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-xs text-zinc-200 outline-none focus:border-blue-500"
+                  >
+                    <option value="">-- Choose Target Database --</option>
+                    {connectors.map(c => (
+                      <option key={c.id} value={c.id}>{c.name} ({c.db_type})</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="flex flex-col gap-1.5">
+                    <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Local Table</label>
+                    <input
+                      type="text"
+                      placeholder="dbo.Residents"
+                      value={pipelineForm.local_entity}
+                      onChange={(e) => setPipelineForm(prev => ({ ...prev, local_entity: e.target.value }))}
+                      className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-xs text-zinc-200 outline-none"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Cloud Collection</label>
+                    <input
+                      type="text"
+                      placeholder="residents"
+                      value={pipelineForm.cloud_entity}
+                      onChange={(e) => setPipelineForm(prev => ({ ...prev, cloud_entity: e.target.value }))}
+                      className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-xs text-zinc-200 outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-1">
+                  <button
+                    type="button"
+                    onClick={handleLoadSchemas}
+                    disabled={schemaLoading}
+                    className="py-1.5 rounded text-xs font-semibold bg-zinc-900 border border-zinc-800 hover:bg-zinc-850 text-zinc-50 disabled:opacity-50"
+                  >
+                    {schemaLoading ? 'Inspecting...' : 'Load & Introspect Schemas'}
+                  </button>
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Direction Matrix</label>
+                  <select
+                    value={pipelineForm.sync_direction}
+                    onChange={(e) => setPipelineForm(prev => ({ ...prev, sync_direction: e.target.value }))}
+                    className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-xs text-zinc-200 outline-none focus:border-blue-500"
+                  >
+                    <option value="local-to-cloud">Local DB → Cloud Storage</option>
+                    <option value="cloud-to-local">Cloud Storage → Local DB</option>
+                    <option value="two-way">Two-Way Synchronous Link</option>
+                  </select>
+                </div>
+
+                {pipelineForm.sync_direction === 'two-way' && (
+                  <div className="flex flex-col gap-1.5">
+                    <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Collision Policy</label>
+                    <select
+                      value={pipelineForm.conflict_policy}
+                      onChange={(e) => setPipelineForm(prev => ({ ...prev, conflict_policy: e.target.value }))}
+                      className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-xs text-zinc-200 outline-none focus:border-blue-500"
+                    >
+                      <option value="last-write-wins">Last-Write-Wins (Timestamp)</option>
+                      <option value="source-authoritative">Local Source Authoritative</option>
+                      <option value="cloud-authoritative">Cloud Source Authoritative</option>
+                    </select>
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Sync Interval (ms)</label>
+                  <input
+                    type="number"
+                    value={pipelineForm.sync_interval_ms}
+                    onChange={(e) => setPipelineForm(prev => ({ ...prev, sync_interval_ms: Number(e.target.value) }))}
+                    className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-xs text-zinc-200 outline-none focus:border-blue-500"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  className="py-2.5 rounded text-xs font-bold bg-zinc-900 border border-blue-500 hover:bg-zinc-850 text-zinc-50 mt-2"
+                >
+                  Create Pipeline Thread
+                </button>
+              </form>
+
+              {/* Mapping Canvas Grid */}
+              <div className="col-span-2 flex flex-col gap-4">
+                {/* Visual Schemas Loader & Auto Matcher */}
+                <div className="bg-zinc-900/30 border border-zinc-800 rounded-lg p-4">
+                  <div className="flex justify-between items-center mb-4">
+                    <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-wider">Schema Introspection Sandbox</h3>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleAutoMatch}
+                        className="flex items-center gap-1 px-3 py-1 rounded bg-blue-50 hover:bg-blue-100 border border-blue-200 text-zinc-50 text-[10px] font-bold"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        Phonetic Auto-Match
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-4">
+                    {/* Source schema catalog */}
+                    <div className="border border-zinc-800 bg-zinc-950/40 rounded p-3 h-40 overflow-y-auto">
+                      <div className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider mb-2">Discovered Local Columns</div>
+                      {sourceSchema.length === 0 ? (
+                        <div className="text-xs text-zinc-500 italic py-6 text-center">No columns loaded yet. Click Inspect above.</div>
+                      ) : (
+                        sourceSchema.map(col => (
+                          <div
+                            key={col}
+                            onClick={() => setMappingInput(prev => ({ ...prev, localField: col }))}
+                            className="text-[11px] p-1.5 mb-1 bg-zinc-900/50 hover:bg-zinc-800/50 rounded border border-zinc-800 cursor-pointer flex justify-between items-center"
+                          >
+                            <span className="font-mono text-zinc-300">{col}</span>
+                            <ChevronRight className="w-3 h-3 text-zinc-600" />
+                          </div>
+                        ))
+                      )}
+                    </div>
+
+                    {/* Target schema catalog */}
+                    <div className="border border-zinc-800 bg-zinc-950/40 rounded p-3 h-40 overflow-y-auto">
+                      <div className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider mb-2">Discovered Cloud Paths</div>
+                      {targetSchema.length === 0 ? (
+                        <div className="text-xs text-zinc-500 italic py-6 text-center">No fields loaded yet. Paste Mongoose schema below.</div>
+                      ) : (
+                        targetSchema.map(field => (
+                          <div
+                            key={field}
+                            onClick={() => setMappingInput(prev => ({ ...prev, cloudField: field }))}
+                            className="text-[11px] p-1.5 mb-1 bg-zinc-900/50 hover:bg-zinc-800/50 rounded border border-zinc-800 cursor-pointer flex justify-between items-center"
+                          >
+                            <span className="font-mono text-zinc-300">{field}</span>
+                            <ChevronRight className="w-3 h-3 text-zinc-600" />
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Manual mapping configuration */}
+                  <div className="mt-4 flex gap-2 items-end">
+                    <div className="flex-1 flex flex-col gap-1">
+                      <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Local Col Source</label>
+                      <input
+                        type="text"
+                        placeholder="Click column above or type..."
+                        value={mappingInput.localField}
+                        onChange={(e) => setMappingInput(prev => ({ ...prev, localField: e.target.value }))}
+                        className="bg-zinc-950 border border-zinc-800 rounded px-3 py-1.5 text-xs text-zinc-200 outline-none"
+                      />
+                    </div>
+                    <div className="flex-1 flex flex-col gap-1">
+                      <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Cloud Dot-Notation Path</label>
+                      <input
+                        type="text"
+                        placeholder="Click path above or type..."
+                        value={mappingInput.cloudField}
+                        onChange={(e) => setMappingInput(prev => ({ ...prev, cloudField: e.target.value }))}
+                        className="bg-zinc-950 border border-zinc-800 rounded px-3 py-1.5 text-xs text-zinc-200 outline-none"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!mappingInput.localField || !mappingInput.cloudField) return;
+                        setPipelineForm(prev => ({
+                          ...prev,
+                          mapping_rules: [...prev.mapping_rules.filter(r => r.localField !== mappingInput.localField), mappingInput]
+                        }));
+                        setMappingInput({ localField: '', cloudField: '' });
+                      }}
+                      className="px-4 py-2 bg-zinc-900 border border-zinc-800 hover:bg-zinc-850 rounded text-xs font-semibold text-zinc-50"
+                    >
+                      Map Link
+                    </button>
+                  </div>
+                </div>
+
+                {/* Mongoose schema sandbox window */}
+                <div className="bg-zinc-900/30 border border-zinc-800 rounded-lg p-4">
+                  <div className="flex justify-between items-center mb-2">
+                    <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-wider">Mongoose Schema Parsing Sandbox</h3>
+                    <button
+                      type="button"
+                      onClick={handleParseMongoose}
+                      className="flex items-center gap-1 px-3 py-1 rounded bg-zinc-900 hover:bg-zinc-850 text-zinc-50 border border-zinc-800 text-[10px] font-bold"
+                    >
+                      <Code className="w-3 h-3" />
+                      Parse Sandbox Input
+                    </button>
+                  </div>
+                  <textarea
+                    rows={4}
+                    value={mongooseInput}
+                    onChange={(e) => setMongooseInput(e.target.value)}
+                    placeholder="const ResidentSchema = new Schema({&#10;  memberId: Number,&#10;  personalInfo: { firstName: String, lastName: String },&#10;  verified: { type: Boolean, default: false }&#10;});"
+                    className="w-full bg-zinc-950 border border-zinc-800 rounded p-3 text-[10px] font-mono text-zinc-300 outline-none resize-none"
+                  />
+                </div>
+
+                {/* Mapped Rules Display Grid */}
+                <div className="bg-zinc-900/30 border border-zinc-800 rounded-lg p-4">
+                  <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-wider mb-3">Active Attribute Mappings</h3>
+                  <div className="border border-zinc-800 rounded overflow-hidden">
+                    <table className="w-full border-collapse text-left">
+                      <thead>
+                        <tr className="bg-zinc-950 border-b border-zinc-800 text-[9px] font-bold text-zinc-500 uppercase tracking-wider">
+                          <th className="p-2 border-r border-zinc-800">Local Database Column</th>
+                          <th className="p-2 border-r border-zinc-800">Cloud Document Path</th>
+                          <th className="p-2 w-10 text-center">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {pipelineForm.mapping_rules.length === 0 ? (
+                          <tr>
+                            <td colSpan={3} className="p-4 text-center text-xs text-zinc-500 italic">No mapped rules defined. Use Auto-Match or manually map links.</td>
+                          </tr>
+                        ) : (
+                          pipelineForm.mapping_rules.map((rule, idx) => (
+                            <tr key={idx} className="border-b border-zinc-800/50 bg-zinc-900/20 hover:bg-zinc-900/40 text-xs">
+                              <td className="p-2 border-r border-zinc-800 font-mono text-zinc-300">{rule.localField}</td>
+                              <td className="p-2 border-r border-zinc-800 font-mono text-zinc-300">{rule.cloudField}</td>
+                              <td className="p-2 text-center">
+                                <button
+                                  type="button"
+                                  onClick={() => setPipelineForm(prev => ({
+                                    ...prev,
+                                    mapping_rules: prev.mapping_rules.filter(r => r.localField !== rule.localField)
+                                  }))}
+                                  className="text-zinc-500 hover:text-red-500 p-0.5 rounded"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Active running pipelines view */}
+                <div className="bg-zinc-900/30 border border-zinc-800 rounded-lg p-4">
+                  <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-wider mb-3">Saved Pipeline Links</h3>
+                  <div className="flex flex-col gap-2">
+                    {pipelines.length === 0 ? (
+                      <div className="bg-zinc-900/10 border border-zinc-800 rounded-lg p-6 text-center select-none flex flex-col items-center justify-center gap-1.5">
+                        <Shuffle className="w-5 h-5 text-zinc-500" />
+                        <span className="text-xs font-bold text-zinc-200 uppercase tracking-wide">No Active Pipelines</span>
+                        <span className="text-[10px] text-zinc-500 max-w-xs leading-normal">Formulate field mappings on the left to activate synchronization threads.</span>
+                      </div>
+                    ) : (
+                      pipelines.map(p => (
+                        <div key={p.pipeline_id} className="flex items-center justify-between p-3 bg-zinc-900/50 border border-zinc-800 rounded-md">
+                          <div>
+                            <div className="text-xs font-bold text-zinc-200">{p.name}</div>
+                            <div className="text-[10px] text-zinc-500 mt-1 font-mono">
+                              {p.local_entity} → {p.cloud_entity} ({p.sync_direction})
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <button
+                              type="button"
+                              onClick={() => handleTogglePipeline(p.pipeline_id)}
+                              className={`px-3 py-1 rounded text-[10px] font-bold uppercase transition-colors ${
+                                p.is_active === 1
+                                  ? 'bg-green-50 text-green-800 border border-green-200 hover:bg-green-100'
+                                  : 'bg-zinc-950 text-zinc-50 border border-zinc-800 hover:bg-zinc-850'
+                              }`}
+                            >
+                              {p.is_active === 1 ? 'Enabled' : 'Disabled'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeletePipeline(p.pipeline_id)}
+                              className="p-1.5 rounded hover:bg-red-50 text-zinc-500 hover:text-red-700"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 4: LIVE LOGS */}
+          {activeTab === 'logs' && (
+            <div className="flex flex-col h-[calc(100vh-6.5rem)] bg-zinc-950 border border-zinc-800 rounded-lg overflow-hidden">
+              {/* Toolbar */}
+              <div className="h-12 border-b border-zinc-800 px-4 flex items-center justify-between bg-zinc-900/30 select-none">
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider mr-2">Level Filter</span>
+                  <button
+                    onClick={() => setLogFilter('ALL')}
+                    className={`px-2.5 py-1 rounded text-[10px] font-bold ${
+                      logFilter === 'ALL' ? 'bg-zinc-850 text-zinc-100 border border-zinc-700' : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    All Output
+                  </button>
+                  <button
+                    onClick={() => setLogFilter('ERROR')}
+                    className={`px-2.5 py-1 rounded text-[10px] font-bold ${
+                      logFilter === 'ERROR' ? 'bg-red-50 text-red-800 border border-red-200' : 'text-zinc-500 hover:text-zinc-100'
+                    }`}
+                  >
+                    Errors Only
+                  </button>
+                  <button
+                    onClick={() => setLogFilter('SUCCESS')}
+                    className={`px-2.5 py-1 rounded text-[10px] font-bold ${
+                      logFilter === 'SUCCESS' ? 'bg-green-50 text-green-800 border border-green-200' : 'text-zinc-500 hover:text-zinc-100'
+                    }`}
+                  >
+                    Verbose Success
+                  </button>
+                </div>
+
+                <div className="text-[10px] text-zinc-500 font-mono">
+                  Displaying {telemetryLogs.filter(l => logFilter === 'ALL' || l.status === logFilter).length} trace records
+                </div>
+              </div>
+
+              {/* Console logs */}
+              <div className="flex-1 p-4 bg-[#141210] font-mono text-[11px] leading-relaxed overflow-y-auto flex flex-col gap-1">
+                {telemetryLogs.filter(l => logFilter === 'ALL' || l.status === logFilter).length === 0 ? (
+                  <div className="text-stone-500 italic p-2 select-none">
+                    &gt; Console initialized. Awaiting pipeline synchronization events...
+                  </div>
+                ) : (
+                  telemetryLogs
+                    .filter(l => logFilter === 'ALL' || l.status === logFilter)
+                    .slice()
+                    .reverse()
+                    .map((l, idx) => (
+                      <div
+                        key={idx}
+                        className={`py-1 px-2.5 rounded border border-transparent flex items-start gap-2 ${
+                          l.status === 'ERROR'
+                            ? 'bg-red-950/20 text-red-400 border-red-950/40'
+                            : 'bg-stone-900/40 text-stone-350 border-stone-900/10'
+                        }`}
+                      >
+                        <span className="text-stone-500 shrink-0 select-none">
+                          [{new Date(l.executed_at || l.timestamp).toLocaleTimeString()}]
+                        </span>
+                        <span className={`font-bold shrink-0 select-none ${
+                          l.status === 'ERROR' ? 'text-red-400' : 'text-green-400'
+                        }`}>
+                          [{l.status}]
+                        </span>
+                        <div className="flex-1">
+                          {l.status === 'ERROR' ? (
+                            <span className="text-stone-300">
+                              Pipeline <span className="font-bold text-stone-100 underline cursor-pointer" onClick={() => setActiveTab('pipelines')}>{l.pipelineId}</span> encountered a connection/synchronization fault: <span className="italic">{l.errorMessage || l.error_message}</span>
+                            </span>
+                          ) : (
+                            <span className="text-stone-300">
+                              Pipeline <span className="font-bold text-stone-100 underline cursor-pointer" onClick={() => setActiveTab('pipelines')}>{l.pipelineId}</span> synced successfully. Direction: <span className="text-blue-400 uppercase font-semibold">{l.direction}</span>. Processed <span className="text-stone-100 font-bold">{l.recordsProcessed || l.records_processed}</span> records in <span className="text-stone-400 font-semibold">{l.durationMs || l.execution_duration_ms}ms</span>.
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ))
+                )}
+                <div ref={terminalEndRef} />
+              </div>
+            </div>
+          )}
+        </div>
+      </main>
+    </div>
+  );
+}
