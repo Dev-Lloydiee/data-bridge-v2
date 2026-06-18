@@ -109,7 +109,21 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('connectors:test', async (event, connector) => {
-    const { db_type, config } = connector;
+    const { id, db_type, config } = connector;
+    
+    // If password is masked, retrieve the existing password from database
+    if (config.password === '********' && id) {
+      const existing = db.prepare('SELECT encrypted_config_json FROM db_connectors WHERE id = ?').get(id);
+      if (existing) {
+        try {
+          const decrypted = JSON.parse(decryptConfig(existing.encrypted_config_json));
+          config.password = decrypted.password;
+        } catch (e) {
+          // ignore
+        }
+      }
+    }
+
     try {
       const { PipelineOrchestrator } = await import('./orchestrator/pipelineOrchestrator.js');
       const tempOrch = new PipelineOrchestrator(db);

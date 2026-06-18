@@ -77,7 +77,7 @@ export default function App() {
     (connectorForm.db_type === 'mongodb' && !connectorForm.config.uri) ||
     (connectorForm.db_type === 'firebase' && !connectorForm.config.projectId) ||
     ((connectorForm.db_type === 'postgres' || connectorForm.db_type === 'mssql') &&
-      (!connectorForm.config.host || !connectorForm.config.database || !connectorForm.config.user));
+      (!connectorForm.config.host || !connectorForm.config.database || (!connectorForm.config.user && !connectorForm.config.username)));
 
   const isIntrospectionInvalid =
     !pipelineForm.source_connector_id ||
@@ -168,6 +168,7 @@ export default function App() {
     setTestResult(null);
     try {
       const result = await window.electronAPI.testConnector({
+        id: connectorForm.id,
         db_type: connectorForm.db_type,
         config: connectorForm.config
       });
@@ -711,6 +712,52 @@ export default function App() {
                         />
                       </div>
                     </div>
+
+                    {connectorForm.db_type === 'mssql' && (
+                      <div className="flex flex-col gap-2 mt-2 border-t border-zinc-800 pt-2.5">
+                        <label className="flex items-center gap-2 text-[10px] font-bold text-zinc-500 uppercase tracking-wider select-none cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={connectorForm.config.encrypt !== false}
+                            onChange={(e) => setConnectorForm(prev => ({
+                              ...prev,
+                              config: { ...prev.config, encrypt: e.target.checked }
+                            }))}
+                            className="w-3.5 h-3.5 rounded border border-zinc-800 text-blue-500 bg-zinc-950 focus:ring-0 cursor-pointer"
+                          />
+                          <span>Encrypt Connection</span>
+                        </label>
+                        <label className="flex items-center gap-2 text-[10px] font-bold text-zinc-500 uppercase tracking-wider select-none cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={connectorForm.config.trustServerCertificate === true}
+                            onChange={(e) => setConnectorForm(prev => ({
+                              ...prev,
+                              config: { ...prev.config, trustServerCertificate: e.target.checked }
+                            }))}
+                            className="w-3.5 h-3.5 rounded border border-zinc-800 text-blue-500 bg-zinc-950 focus:ring-0 cursor-pointer"
+                          />
+                          <span>Trust Server Certificate</span>
+                        </label>
+                      </div>
+                    )}
+
+                    {connectorForm.db_type === 'postgres' && (
+                      <div className="flex flex-col gap-2 mt-2 border-t border-zinc-800 pt-2.5">
+                        <label className="flex items-center gap-2 text-[10px] font-bold text-zinc-500 uppercase tracking-wider select-none cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={connectorForm.config.ssl === true}
+                            onChange={(e) => setConnectorForm(prev => ({
+                              ...prev,
+                              config: { ...prev.config, ssl: e.target.checked }
+                            }))}
+                            className="w-3.5 h-3.5 rounded border border-zinc-800 text-blue-500 bg-zinc-950 focus:ring-0 cursor-pointer"
+                          />
+                          <span>Enable SSL (rejectUnauthorized)</span>
+                        </label>
+                      </div>
+                    )}
                   </>
                 )}
 
