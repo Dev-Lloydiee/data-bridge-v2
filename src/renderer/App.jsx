@@ -71,6 +71,30 @@ export default function App() {
   const [logFilter, setLogFilter] = useState('ALL');
   const terminalEndRef = useRef(null);
 
+  // Form Validation Selectors
+  const isConnectorInvalid =
+    !connectorForm.name.trim() ||
+    (connectorForm.db_type === 'mongodb' && !connectorForm.config.uri) ||
+    (connectorForm.db_type === 'firebase' && !connectorForm.config.projectId) ||
+    ((connectorForm.db_type === 'postgres' || connectorForm.db_type === 'mssql') &&
+      (!connectorForm.config.host || !connectorForm.config.database || !connectorForm.config.user));
+
+  const isIntrospectionInvalid =
+    !pipelineForm.source_connector_id ||
+    !pipelineForm.target_connector_id ||
+    pipelineForm.source_connector_id === pipelineForm.target_connector_id ||
+    !pipelineForm.local_entity.trim() ||
+    !pipelineForm.cloud_entity.trim();
+
+  const isPipelineInvalid =
+    isIntrospectionInvalid ||
+    !pipelineForm.name.trim() ||
+    pipelineForm.mapping_rules.length === 0;
+
+  const isMapLinkInvalid = !mappingInput.localField || !mappingInput.cloudField;
+  const isAutoMatchInvalid = sourceSchema.length === 0 || targetSchema.length === 0;
+  const isMongooseParseInvalid = !mongooseInput.trim();
+
   // Load baseline data on mount
   useEffect(() => {
     loadConnectors();
@@ -776,13 +800,17 @@ export default function App() {
                 {/* Controls */}
                 <div className="grid grid-cols-2 gap-2 mt-2">
                   <button
-                    className="py-2 rounded text-xs font-semibold bg-zinc-950 hover:bg-zinc-850 border border-zinc-800 text-zinc-50 disabled:opacity-50"
+                    type="button"
+                    onClick={handleTestConnector}
+                    disabled={testLoading || isConnectorInvalid}
+                    className="py-2 rounded text-xs font-semibold bg-zinc-950 hover:bg-zinc-850 border border-zinc-800 text-zinc-50 disabled:opacity-30 transition-opacity"
                   >
                     {testLoading ? 'Testing...' : 'Test Pool'}
                   </button>
                   <button
                     type="submit"
-                    className="py-2 rounded text-xs font-semibold bg-zinc-900 border border-blue-500 hover:bg-zinc-850 text-zinc-50"
+                    disabled={isConnectorInvalid}
+                    className="py-2 rounded text-xs font-semibold bg-zinc-900 border border-blue-500 hover:bg-zinc-850 text-zinc-50 disabled:opacity-30 transition-opacity"
                   >
                     {isEditingConnector ? 'Save Changes' : 'Register Pool'}
                   </button>
@@ -908,8 +936,8 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleLoadSchemas}
-                    disabled={schemaLoading}
-                    className="py-1.5 rounded text-xs font-semibold bg-zinc-900 border border-zinc-800 hover:bg-zinc-850 text-zinc-50 disabled:opacity-50"
+                    disabled={schemaLoading || isIntrospectionInvalid}
+                    className="py-1.5 rounded text-xs font-semibold bg-zinc-900 border border-zinc-800 hover:bg-zinc-850 text-zinc-50 disabled:opacity-30 transition-opacity"
                   >
                     {schemaLoading ? 'Inspecting...' : 'Load & Introspect Schemas'}
                   </button>
@@ -955,7 +983,8 @@ export default function App() {
 
                 <button
                   type="submit"
-                  className="py-2.5 rounded text-xs font-bold bg-zinc-900 border border-blue-500 hover:bg-zinc-850 text-zinc-50 mt-2"
+                  disabled={isPipelineInvalid}
+                  className="py-2.5 rounded text-xs font-bold bg-zinc-900 border border-blue-500 hover:bg-zinc-850 text-zinc-50 disabled:opacity-30 transition-opacity mt-2"
                 >
                   Create Pipeline Thread
                 </button>
@@ -971,7 +1000,8 @@ export default function App() {
                       <button
                         type="button"
                         onClick={handleAutoMatch}
-                        className="flex items-center gap-1 px-3 py-1 rounded bg-blue-50 hover:bg-blue-100 border border-blue-200 text-zinc-50 text-[10px] font-bold"
+                        disabled={isAutoMatchInvalid}
+                        className="flex items-center gap-1 px-3 py-1 rounded bg-blue-50 hover:bg-blue-100 border border-blue-200 text-zinc-50 text-[10px] font-bold disabled:opacity-30 transition-opacity"
                       >
                         <Sparkles className="w-3.5 h-3.5" />
                         Phonetic Auto-Match
@@ -1051,7 +1081,8 @@ export default function App() {
                         }));
                         setMappingInput({ localField: '', cloudField: '' });
                       }}
-                      className="px-4 py-2 bg-zinc-900 border border-zinc-800 hover:bg-zinc-850 rounded text-xs font-semibold text-zinc-50"
+                      disabled={isMapLinkInvalid}
+                      className="px-4 py-2 bg-zinc-900 border border-zinc-800 hover:bg-zinc-850 rounded text-xs font-semibold text-zinc-50 disabled:opacity-30 transition-opacity"
                     >
                       Map Link
                     </button>
@@ -1065,7 +1096,8 @@ export default function App() {
                     <button
                       type="button"
                       onClick={handleParseMongoose}
-                      className="flex items-center gap-1 px-3 py-1 rounded bg-zinc-900 hover:bg-zinc-850 text-zinc-50 border border-zinc-800 text-[10px] font-bold"
+                      disabled={isMongooseParseInvalid}
+                      className="flex items-center gap-1 px-3 py-1 rounded bg-zinc-900 hover:bg-zinc-850 text-zinc-50 border border-zinc-800 text-[10px] font-bold disabled:opacity-30 transition-opacity"
                     >
                       <Code className="w-3 h-3" />
                       Parse Sandbox Input
