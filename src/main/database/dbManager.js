@@ -11,14 +11,13 @@ let db = null;
  */
 export function initDatabase() {
   const userDataPath = app.getPath('userData');
-  const dbDir = path.join(userDataPath, 'universal-data-bridge');
 
-  // Ensure database directory exists
-  if (!fs.existsSync(dbDir)) {
-    fs.mkdirSync(dbDir, { recursive: true });
+  // Ensure user data directory exists (Electron creates this by default)
+  if (!fs.existsSync(userDataPath)) {
+    fs.mkdirSync(userDataPath, { recursive: true });
   }
 
-  const dbPath = path.join(dbDir, 'state.db');
+  const dbPath = path.join(userDataPath, 'state.db');
   console.log(`[Database] Initializing state store at: ${dbPath}`);
 
   // Open database connection

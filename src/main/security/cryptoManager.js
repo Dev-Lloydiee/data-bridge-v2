@@ -15,11 +15,7 @@ export async function initCryptography(keyFilePath = null) {
   if (!finalKeyPath) {
     const { app } = await import('electron');
     const userDataPath = app.getPath('userData');
-    const dbDir = path.join(userDataPath, 'universal-data-bridge');
-    if (!fs.existsSync(dbDir)) {
-      fs.mkdirSync(dbDir, { recursive: true });
-    }
-    finalKeyPath = path.join(dbDir, 'key.bin');
+    finalKeyPath = path.join(userDataPath, 'key.bin');
   }
 
   const dir = path.dirname(finalKeyPath);
