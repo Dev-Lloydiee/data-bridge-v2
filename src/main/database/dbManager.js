@@ -54,6 +54,7 @@ export function initDatabase() {
         local_entity TEXT NOT NULL,
         cloud_entity TEXT NOT NULL,
         mapping_rules_json TEXT DEFAULT '[]',
+        conflict_policy TEXT DEFAULT 'last-write-wins' CHECK(conflict_policy IN ('last-write-wins', 'source-authoritative', 'cloud-authoritative')),
         sync_interval_ms INTEGER DEFAULT 30000,
         is_active INTEGER DEFAULT 1,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
