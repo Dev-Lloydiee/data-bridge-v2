@@ -88,6 +88,27 @@ export class MSSQLAdapter extends BaseDatabaseAdapter {
   }
 
   /**
+   * List all user tables in the database.
+   */
+  async listEntities() {
+    if (!this.pool) throw new Error('[MSSQLAdapter] Not connected to database.');
+    try {
+      const result = await this.pool.request().query(
+        `SELECT TABLE_SCHEMA, TABLE_NAME 
+         FROM INFORMATION_SCHEMA.TABLES 
+         WHERE TABLE_TYPE = 'BASE TABLE' 
+         ORDER BY TABLE_SCHEMA, TABLE_NAME;`
+      );
+      return result.recordset.map(row => 
+        row.TABLE_SCHEMA === 'dbo' ? row.TABLE_NAME : `${row.TABLE_SCHEMA}.${row.TABLE_NAME}`
+      );
+    } catch (error) {
+      console.error('[MSSQLAdapter] Failed to list tables:', error);
+      throw error;
+    }
+  }
+
+  /**
    * Introspects table structures from INFORMATION_SCHEMA.
    */
   async inspectSchema(targetTargetEntity) {

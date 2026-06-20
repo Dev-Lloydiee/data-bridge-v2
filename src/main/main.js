@@ -222,6 +222,24 @@ function registerIpcHandlers() {
     }
   });
 
+  ipcMain.handle('pipelines:list-entities', async (event, connectorId) => {
+    const connector = db.prepare('SELECT db_type, encrypted_config_json FROM db_connectors WHERE id = ?').get(connectorId);
+    if (!connector) throw new Error('Connector not found.');
+
+    const config = JSON.parse(decryptConfig(connector.encrypted_config_json));
+    const adapter = await orchestrator._createAdapter(connector.db_type);
+    
+    await adapter.connect(config);
+    try {
+      if (typeof adapter.listEntities === 'function') {
+        return await adapter.listEntities();
+      }
+      return [];
+    } finally {
+      await adapter.disconnect();
+    }
+  });
+
   ipcMain.handle('pipelines:auto-match', async (event, localColumns, cloudPaths) => {
     return autoMatchSchemas(localColumns, cloudPaths);
   });

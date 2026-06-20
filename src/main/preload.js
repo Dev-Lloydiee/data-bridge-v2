@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   togglePipeline: (id) => ipcRenderer.invoke('pipelines:toggle', id),
   inspectSchema: (connectorId, entity) => ipcRenderer.invoke('pipelines:inspect-schema', connectorId, entity),
   autoMatch: (localColumns, cloudPaths) => ipcRenderer.invoke('pipelines:auto-match', localColumns, cloudPaths),
+  listEntities: (connectorId) => ipcRenderer.invoke('pipelines:list-entities', connectorId),
 
   // Telemetry & Log Streams
   getTelemetryLogs: (limit, extra) => ipcRenderer.invoke('telemetry:get-logs', limit, extra),

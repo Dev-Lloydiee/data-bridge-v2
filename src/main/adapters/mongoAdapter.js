@@ -80,6 +80,23 @@ export class MongoAdapter extends BaseDatabaseAdapter {
   }
 
   /**
+   * List all user collections in the database.
+   */
+  async listEntities() {
+    if (!this.db) throw new Error('[MongoAdapter] Not connected to database.');
+    try {
+      const collections = await this.db.listCollections().toArray();
+      return collections
+        .map(c => c.name)
+        .filter(name => !name.startsWith('system.'))
+        .sort();
+    } catch (error) {
+      console.error('[MongoAdapter] Failed to list collections:', error);
+      throw error;
+    }
+  }
+
+  /**
    * Introspects the collection schema by scanning the first document and flattening keys.
    */
   async inspectSchema(targetTargetEntity) {

@@ -81,6 +81,27 @@ export class PostgresAdapter extends BaseDatabaseAdapter {
   }
 
   /**
+   * List all user tables in the database.
+   */
+  async listEntities() {
+    if (!this.pool) throw new Error('[PostgresAdapter] Not connected to database.');
+    try {
+      const result = await this.pool.query(
+        `SELECT table_schema, table_name 
+         FROM information_schema.tables 
+         WHERE table_schema NOT IN ('pg_catalog', 'information_schema') 
+         ORDER BY table_schema, table_name;`
+      );
+      return result.rows.map(row => 
+        row.table_schema === 'public' ? row.table_name : `${row.table_schema}.${row.table_name}`
+      );
+    } catch (error) {
+      console.error('[PostgresAdapter] Failed to list tables:', error);
+      throw error;
+    }
+  }
+
+  /**
    * Introspects table structures from information_schema.
    */
   async inspectSchema(targetTargetEntity) {

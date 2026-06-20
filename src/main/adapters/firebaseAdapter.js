@@ -124,6 +124,32 @@ export class FirebaseAdapter extends BaseDatabaseAdapter {
   }
 
   /**
+   * List all entities (collections or root keys) in the Firebase service.
+   */
+  async listEntities() {
+    if (!this.app) throw new Error('[FirebaseAdapter] Not connected.');
+    try {
+      if (this.dbType === 'firestore') {
+        const collections = await this.db.listCollections();
+        return collections.map(c => c.id).sort();
+      } else if (this.dbType === 'firebase_rtdb') {
+        try {
+          const snapshot = await this.rtdb.ref('/').limitToFirst(100).once('value');
+          const val = snapshot.val();
+          return val ? Object.keys(val).sort() : [];
+        } catch (e) {
+          console.warn('[FirebaseAdapter] RTDB list collections failed (probably too large):', e);
+          return [];
+        }
+      }
+      return [];
+    } catch (error) {
+      console.error('[FirebaseAdapter] Failed to list entities:', error);
+      throw error;
+    }
+  }
+
+  /**
    * Introspects database structures by scanning first available collection node.
    */
   async inspectSchema(targetTargetEntity) {

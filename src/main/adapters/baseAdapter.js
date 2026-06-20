@@ -23,6 +23,14 @@ export class BaseDatabaseAdapter {
   }
 
   /**
+   * List all entities (tables or collections) within the active database connection.
+   * @returns {Promise<Array<string>>} Resolves to list of entity names.
+   */
+  async listEntities() {
+    throw new Error('Method listEntities() must be explicitly implemented by subclass.');
+  }
+
+  /**
    * Introspects structural elements (Columns or fields attributes catalog maps).
    * @param {string} targetTargetEntity - Table name context or collection name string.
    * @returns {Promise<Array<object>>} Resolves to list of column/field metadata.

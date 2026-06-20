@@ -86,6 +86,8 @@ export default function App() {
   const [sourceSchema, setSourceSchema] = useState([]);
   const [targetSchema, setTargetSchema] = useState([]);
   const [schemaLoading, setSchemaLoading] = useState(false);
+  const [connectorEntities, setConnectorEntities] = useState({});
+  const [entitiesLoading, setEntitiesLoading] = useState({});
 
   const [logFilter, setLogFilter] = useState('ALL');
   const terminalEndRef = useRef(null);
@@ -186,8 +188,29 @@ export default function App() {
     try {
       const data = await window.electronAPI.listConnectors();
       setConnectors(data);
+      prefetchConnectorEntities(data);
     } catch (err) {
       console.error(err);
+    }
+  };
+
+  const prefetchConnectorEntities = async (connectorList) => {
+    for (const c of connectorList) {
+      setEntitiesLoading(prev => ({ ...prev, [c.id]: true }));
+      try {
+        window.electronAPI.listEntities(c.id).then((entities) => {
+          setConnectorEntities(prev => ({
+            ...prev,
+            [c.id]: entities
+          }));
+        }).catch(err => {
+          console.warn(`[Background] Failed to prefetch entities for connector ${c.id}:`, err);
+        }).finally(() => {
+          setEntitiesLoading(prev => ({ ...prev, [c.id]: false }));
+        });
+      } catch (err) {
+        setEntitiesLoading(prev => ({ ...prev, [c.id]: false }));
+      }
     }
   };
 
@@ -286,13 +309,24 @@ export default function App() {
     }
   };
 
+  const handleSelectLocalConnector = (connectorId) => {
+    setPipelineForm(prev => ({ ...prev, source_connector_id: connectorId, local_entity: '' }));
+    setSourceSchema([]);
+  };
+
+  const handleSelectCloudConnector = (connectorId) => {
+    setPipelineForm(prev => ({ ...prev, target_connector_id: connectorId, cloud_entity: '' }));
+    setTargetSchema([]);
+    setMongooseInput('');
+  };
+
   const handleLoadSchemas = async () => {
     if (!pipelineForm.source_connector_id || !pipelineForm.target_connector_id) {
-      alert('Please select both source and target connectors.');
+      alert('Please select both relational and document databases.');
       return;
     }
     if (!pipelineForm.local_entity || !pipelineForm.cloud_entity) {
-      alert('Please specify both local table and cloud collection targets.');
+      alert('Please specify both relational table and document collection targets.');
       return;
     }
 
@@ -401,6 +435,8 @@ export default function App() {
       setSourceSchema([]);
       setTargetSchema([]);
       setMongooseInput('');
+      setLocalEntities([]);
+      setCloudEntities([]);
     } catch (err) {
       alert('Error saving pipeline: ' + err.message);
     }
@@ -465,6 +501,11 @@ export default function App() {
     headerText = `${activePipelinesCount} Nodes Active`;
     isHeaderPing = true;
   }
+
+  const localEntitiesList = connectorEntities[pipelineForm.source_connector_id] || [];
+  const cloudEntitiesList = connectorEntities[pipelineForm.target_connector_id] || [];
+  const localLoading = entitiesLoading[pipelineForm.source_connector_id] || false;
+  const cloudLoading = entitiesLoading[pipelineForm.target_connector_id] || false;
 
   return (
     <div className="flex flex-col h-screen w-screen bg-zinc-950 text-zinc-50 overflow-hidden">
@@ -1076,9 +1117,9 @@ export default function App() {
 
           {/* TAB 3: PIPELINES */}
           {activeTab === 'pipelines' && (
-            <div className="grid grid-cols-3 gap-4 items-start">
+            <div className="grid grid-cols-3 gap-4 items-stretch h-[calc(100vh-7.5rem)]">
               {/* Pipeline creator form */}
-              <form onSubmit={handleSavePipeline} className="bg-zinc-900/40 border border-zinc-800 rounded-lg p-4 col-span-1 flex flex-col gap-4">
+              <form onSubmit={handleSavePipeline} className="bg-zinc-900/40 border border-zinc-800 rounded-lg p-4 col-span-1 flex flex-col gap-3.5 h-full overflow-y-auto pr-1">
                 <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-wider">Create Pipeline Link</h3>
                 
                 <div className="flex flex-col gap-1.5">
@@ -1094,28 +1135,28 @@ export default function App() {
                 </div>
 
                 <div className="flex flex-col gap-1.5">
-                  <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Source Connector</label>
+                  <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Relational Database</label>
                   <select
                     value={pipelineForm.source_connector_id}
-                    onChange={(e) => setPipelineForm(prev => ({ ...prev, source_connector_id: e.target.value }))}
+                    onChange={(e) => handleSelectLocalConnector(e.target.value)}
                     className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-xs text-zinc-200 outline-none focus:border-blue-500"
                   >
-                    <option value="">-- Choose Source Database --</option>
-                    {connectors.map(c => (
+                    <option value="">-- Choose Relational Database --</option>
+                    {connectors.filter(c => ['postgres', 'mssql'].includes(c.db_type)).map(c => (
                       <option key={c.id} value={c.id}>{c.name} ({c.db_type})</option>
                     ))}
                   </select>
                 </div>
 
                 <div className="flex flex-col gap-1.5">
-                  <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Target Connector</label>
+                  <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Document Database</label>
                   <select
                     value={pipelineForm.target_connector_id}
-                    onChange={(e) => setPipelineForm(prev => ({ ...prev, target_connector_id: e.target.value }))}
+                    onChange={(e) => handleSelectCloudConnector(e.target.value)}
                     className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-xs text-zinc-200 outline-none focus:border-blue-500"
                   >
-                    <option value="">-- Choose Target Database --</option>
-                    {connectors.map(c => (
+                    <option value="">-- Choose Document Database --</option>
+                    {connectors.filter(c => ['mongodb', 'firestore', 'firebase_rtdb'].includes(c.db_type)).map(c => (
                       <option key={c.id} value={c.id}>{c.name} ({c.db_type})</option>
                     ))}
                   </select>
@@ -1123,24 +1164,34 @@ export default function App() {
 
                 <div className="grid grid-cols-2 gap-2">
                   <div className="flex flex-col gap-1.5">
-                    <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Local Table</label>
-                    <input
-                      type="text"
-                      placeholder="dbo.Residents"
+                    <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">
+                      Relational Table {localLoading && <span className="text-[9px] text-zinc-400 lowercase italic animate-pulse">(loading...)</span>}
+                    </label>
+                    <select
                       value={pipelineForm.local_entity}
                       onChange={(e) => setPipelineForm(prev => ({ ...prev, local_entity: e.target.value }))}
-                      className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-xs text-zinc-200 outline-none"
-                    />
+                      className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-xs text-zinc-200 outline-none focus:border-blue-500"
+                    >
+                      <option value="">-- Choose Table --</option>
+                      {localEntitiesList.map(table => (
+                        <option key={table} value={table}>{table}</option>
+                      ))}
+                    </select>
                   </div>
                   <div className="flex flex-col gap-1.5">
-                    <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Cloud Collection</label>
-                    <input
-                      type="text"
-                      placeholder="residents"
+                    <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">
+                      Document Collection {cloudLoading && <span className="text-[9px] text-zinc-400 lowercase italic animate-pulse">(loading...)</span>}
+                    </label>
+                    <select
                       value={pipelineForm.cloud_entity}
                       onChange={(e) => setPipelineForm(prev => ({ ...prev, cloud_entity: e.target.value }))}
-                      className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-xs text-zinc-200 outline-none"
-                    />
+                      className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-xs text-zinc-200 outline-none focus:border-blue-500"
+                    >
+                      <option value="">-- Choose Collection --</option>
+                      {cloudEntitiesList.map(col => (
+                        <option key={col} value={col}>{col}</option>
+                      ))}
+                    </select>
                   </div>
                 </div>
 
@@ -1149,7 +1200,7 @@ export default function App() {
                     type="button"
                     onClick={handleLoadSchemas}
                     disabled={schemaLoading || isIntrospectionInvalid}
-                    className="py-1.5 rounded text-xs font-semibold bg-zinc-900 border border-zinc-800 hover:bg-zinc-850 text-zinc-50 disabled:opacity-30 transition-opacity"
+                    className="py-1.5 rounded text-xs font-semibold bg-zinc-900 border border-zinc-800 hover:bg-zinc-850 text-zinc-50 disabled:opacity-30 transition-opacity cursor-pointer"
                   >
                     {schemaLoading ? 'Inspecting...' : 'Load & Introspect Schemas'}
                   </button>
@@ -1162,8 +1213,8 @@ export default function App() {
                     onChange={(e) => setPipelineForm(prev => ({ ...prev, sync_direction: e.target.value }))}
                     className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-xs text-zinc-200 outline-none focus:border-blue-500"
                   >
-                    <option value="local-to-cloud">Local DB → Cloud Storage</option>
-                    <option value="cloud-to-local">Cloud Storage → Local DB</option>
+                    <option value="local-to-cloud">Relational DB → Document DB</option>
+                    <option value="cloud-to-local">Document DB → Relational DB</option>
                     <option value="two-way">Two-Way Synchronous Link</option>
                   </select>
                 </div>
@@ -1177,8 +1228,8 @@ export default function App() {
                       className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-xs text-zinc-200 outline-none focus:border-blue-500"
                     >
                       <option value="last-write-wins">Last-Write-Wins (Timestamp)</option>
-                      <option value="source-authoritative">Local Source Authoritative</option>
-                      <option value="cloud-authoritative">Cloud Source Authoritative</option>
+                      <option value="source-authoritative">Relational DB Authoritative</option>
+                      <option value="cloud-authoritative">Document DB Authoritative</option>
                     </select>
                   </div>
                 )}
@@ -1196,14 +1247,14 @@ export default function App() {
                 <button
                   type="submit"
                   disabled={isPipelineInvalid}
-                  className="py-2.5 rounded text-xs font-bold bg-zinc-900 border border-blue-500 hover:bg-zinc-850 text-zinc-50 disabled:opacity-30 transition-opacity mt-2"
+                  className="py-2.5 rounded text-xs font-bold bg-zinc-900 border border-blue-500 hover:bg-zinc-850 text-zinc-50 disabled:opacity-30 transition-opacity mt-auto cursor-pointer"
                 >
                   Create Pipeline Thread
                 </button>
               </form>
 
               {/* Mapping Canvas Grid */}
-              <div className="col-span-2 flex flex-col gap-4">
+              <div className="col-span-2 flex flex-col gap-4 h-full overflow-y-auto pr-1">
                 {/* Visual Schemas Loader & Auto Matcher */}
                 <div className="bg-zinc-900/30 border border-zinc-800 rounded-lg p-4">
                   <div className="flex justify-between items-center mb-4">
@@ -1224,7 +1275,7 @@ export default function App() {
                   <div className="grid grid-cols-2 gap-4">
                     {/* Source schema catalog */}
                     <div className="border border-zinc-800 bg-zinc-950/40 rounded p-3 h-40 overflow-y-auto">
-                      <div className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider mb-2">Discovered Local Columns</div>
+                      <div className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider mb-2">Discovered Relational Columns</div>
                       {sourceSchema.length === 0 ? (
                         <div className="text-xs text-zinc-500 italic py-6 text-center">No columns loaded yet. Click Inspect above.</div>
                       ) : (
@@ -1243,7 +1294,7 @@ export default function App() {
 
                     {/* Target schema catalog */}
                     <div className="border border-zinc-800 bg-zinc-950/40 rounded p-3 h-40 overflow-y-auto">
-                      <div className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider mb-2">Discovered Cloud Paths</div>
+                      <div className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider mb-2">Discovered Document Paths</div>
                       {targetSchema.length === 0 ? (
                         <div className="text-xs text-zinc-500 italic py-6 text-center">No fields loaded yet. Paste Mongoose schema below.</div>
                       ) : (
@@ -1264,7 +1315,7 @@ export default function App() {
                   {/* Manual mapping configuration */}
                   <div className="mt-4 flex gap-2 items-end">
                     <div className="flex-1 flex flex-col gap-1">
-                      <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Local Col Source</label>
+                      <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Relational Column Source</label>
                       <input
                         type="text"
                         placeholder="Click column above or type..."
@@ -1274,7 +1325,7 @@ export default function App() {
                       />
                     </div>
                     <div className="flex-1 flex flex-col gap-1">
-                      <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Cloud Dot-Notation Path</label>
+                      <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Document Path (Dot-Notation)</label>
                       <input
                         type="text"
                         placeholder="Click path above or type..."
@@ -1334,8 +1385,8 @@ export default function App() {
                     <table className="w-full border-collapse text-left">
                       <thead>
                         <tr className="bg-zinc-950 border-b border-zinc-800 text-[9px] font-bold text-zinc-500 uppercase tracking-wider">
-                          <th className="p-2 border-r border-zinc-800">Local Database Column</th>
-                          <th className="p-2 border-r border-zinc-800">Cloud Document Path</th>
+                          <th className="p-2 border-r border-zinc-800">Relational Column</th>
+                          <th className="p-2 border-r border-zinc-800">Document Path</th>
                           <th className="p-2 w-10 text-center">Action</th>
                         </tr>
                       </thead>
