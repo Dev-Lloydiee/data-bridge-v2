@@ -74,7 +74,6 @@ export function initDatabase() {
       )
     `).run();
 
-    // 4. sync_telemetry_logs: audit logs for tracking operational runs and synchronization health
     db.prepare(`
       CREATE TABLE IF NOT EXISTS sync_telemetry_logs (
         log_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -85,9 +84,17 @@ export function initDatabase() {
         status TEXT CHECK(status IN ('SUCCESS', 'WARNING', 'ERROR')),
         error_message TEXT,
         executed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        is_cleared INTEGER DEFAULT 0,
         FOREIGN KEY(pipeline_id) REFERENCES sync_pipelines(pipeline_id) ON DELETE SET NULL
       )
     `).run();
+
+    // Auto-migration for existing databases
+    try {
+      db.prepare(`ALTER TABLE sync_telemetry_logs ADD COLUMN is_cleared INTEGER DEFAULT 0`).run();
+    } catch (e) {
+      // Column already exists, safe to ignore
+    }
   })();
 
   console.log('[Database] Database tables initialized successfully.');

@@ -311,6 +311,7 @@ function registerIpcHandlers() {
     } else {
       const rows = db.prepare(`
         SELECT * FROM sync_telemetry_logs 
+        WHERE is_cleared = 0
         ORDER BY log_id DESC 
         LIMIT ?
       `).all(limitOrTimeframe);
@@ -345,8 +346,13 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('telemetry:clear-logs', async () => {
-    // Non-destructive: clearing logs is client-side only to preserve dashboard metrics
-    return true;
+    try {
+      db.prepare(`UPDATE sync_telemetry_logs SET is_cleared = 1 WHERE is_cleared = 0`).run();
+      return true;
+    } catch (err) {
+      console.error('Failed to clear logs persistently:', err);
+      return false;
+    }
   });
 
   // --- Engine Status IPC ---

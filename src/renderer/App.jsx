@@ -209,10 +209,15 @@ export default function App() {
     }
   };
 
-  const handleClearLogs = () => {
-    console.log('[Frontend] Clearing logs console display client-side');
-    setTelemetryLogs([]);
-    setLogsClearedTimestamp(Date.now());
+  const handleClearLogs = async () => {
+    console.log('[Frontend] Clearing logs console display persistently');
+    try {
+      await window.electronAPI.clearTelemetryLogs();
+      setTelemetryLogs([]);
+      setLogsClearedTimestamp(Date.now());
+    } catch (err) {
+      console.error('Failed to clear logs persistently:', err);
+    }
   };
 
   // --- Connector operations ---
