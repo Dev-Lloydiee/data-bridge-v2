@@ -16,7 +16,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   autoMatch: (localColumns, cloudPaths) => ipcRenderer.invoke('pipelines:auto-match', localColumns, cloudPaths),
 
   // Telemetry & Log Streams
-  getTelemetryLogs: (limit) => ipcRenderer.invoke('telemetry:get-logs', limit),
+  getTelemetryLogs: (limit, extra) => ipcRenderer.invoke('telemetry:get-logs', limit, extra),
+  getTodayStats: (startOfTodayIso) => ipcRenderer.invoke('telemetry:get-today-stats', startOfTodayIso),
   onLogStream: (callback) => {
     const subscription = (event, log) => callback(log);
     ipcRenderer.on('telemetry:log-stream', subscription);

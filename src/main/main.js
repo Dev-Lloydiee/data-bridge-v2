@@ -227,53 +227,76 @@ function registerIpcHandlers() {
   });
 
   // --- Telemetry IPC ---
-  ipcMain.handle('telemetry:get-logs', async (event, limitOrTimeframe = 50) => {
+  ipcMain.handle('telemetry:get-logs', async (event, limitOrTimeframe = 50, extraParam) => {
     if (typeof limitOrTimeframe === 'string') {
-      let intervalSql = '';
-      if (limitOrTimeframe === '30m') {
-        intervalSql = "-30 minutes";
-      } else if (limitOrTimeframe === '1h') {
-        intervalSql = "-1 hour";
-      } else if (limitOrTimeframe === '4h') {
-        intervalSql = "-4 hours";
-      } else if (limitOrTimeframe === '12h') {
-        intervalSql = "-12 hours";
-      } else if (limitOrTimeframe === '24h') {
-        intervalSql = "-24 hours";
+      let query = '';
+      let bindParams = [];
+
+      if (limitOrTimeframe === 'today') {
+        const startOfTodayIso = extraParam || new Date(new Date().setHours(0,0,0,0)).toISOString();
+        const sqliteDate = startOfTodayIso.replace('T', ' ').substring(0, 19);
+        const groupFormat = "strftime('%Y-%m-%d %H:00', executed_at)";
+
+        query = `
+          SELECT 
+            ${groupFormat} AS bucket_time,
+            SUM(records_processed) AS total_records,
+            AVG(execution_duration_ms) AS avg_latency,
+            MAX(executed_at) AS max_executed_at
+          FROM sync_telemetry_logs
+          WHERE executed_at >= ?
+          GROUP BY bucket_time
+          ORDER BY max_executed_at ASC
+        `;
+        bindParams = [sqliteDate];
       } else {
-        intervalSql = "-30 minutes";
+        let intervalSql = '';
+        if (limitOrTimeframe === '30m') {
+          intervalSql = "-30 minutes";
+        } else if (limitOrTimeframe === '1h') {
+          intervalSql = "-1 hour";
+        } else if (limitOrTimeframe === '4h') {
+          intervalSql = "-4 hours";
+        } else if (limitOrTimeframe === '12h') {
+          intervalSql = "-12 hours";
+        } else if (limitOrTimeframe === '24h') {
+          intervalSql = "-24 hours";
+        } else {
+          intervalSql = "-30 minutes";
+        }
+
+        let groupFormat = '';
+        if (limitOrTimeframe === '30m' || limitOrTimeframe === '1h') {
+          groupFormat = "strftime('%Y-%m-%d %H:%M', executed_at)";
+        } else if (limitOrTimeframe === '4h') {
+          groupFormat = "strftime('%Y-%m-%d %H:', executed_at) || (strftime('%M', executed_at) / 10) || '0'";
+        } else if (limitOrTimeframe === '12h') {
+          groupFormat = "strftime('%Y-%m-%d %H:', executed_at) || (strftime('%M', executed_at) / 30 * 3) || '0'";
+        } else {
+          groupFormat = "strftime('%Y-%m-%d %H:00', executed_at)";
+        }
+
+        query = `
+          SELECT 
+            ${groupFormat} AS bucket_time,
+            SUM(records_processed) AS total_records,
+            AVG(execution_duration_ms) AS avg_latency,
+            MAX(executed_at) AS max_executed_at
+          FROM sync_telemetry_logs
+          WHERE executed_at >= datetime('now', ?)
+          GROUP BY bucket_time
+          ORDER BY max_executed_at ASC
+        `;
+        bindParams = [intervalSql];
       }
 
-      // Grouping by a custom time format to aggregate throughput
-      let groupFormat = '';
-      if (limitOrTimeframe === '30m' || limitOrTimeframe === '1h') {
-        groupFormat = "strftime('%Y-%m-%d %H:%M', executed_at)";
-      } else if (limitOrTimeframe === '4h') {
-        groupFormat = "strftime('%Y-%m-%d %H:', executed_at) || (strftime('%M', executed_at) / 10) || '0'";
-      } else if (limitOrTimeframe === '12h') {
-        groupFormat = "strftime('%Y-%m-%d %H:', executed_at) || (strftime('%M', executed_at) / 30 * 3) || '0'";
-      } else {
-        groupFormat = "strftime('%Y-%m-%d %H:00', executed_at)";
-      }
-
-      const query = `
-        SELECT 
-          ${groupFormat} AS bucket_time,
-          SUM(records_processed) AS total_records,
-          AVG(execution_duration_ms) AS avg_latency,
-          MAX(executed_at) AS max_executed_at
-        FROM sync_telemetry_logs
-        WHERE executed_at >= datetime('now', ?)
-        GROUP BY bucket_time
-        ORDER BY max_executed_at ASC
-      `;
       try {
-        const rows = db.prepare(query).all(intervalSql);
+        const rows = db.prepare(query).all(bindParams);
         return rows.map(r => {
           const localTimeStr = new Date(r.max_executed_at + ' Z').toLocaleTimeString([], {
             hour: '2-digit',
             minute: '2-digit',
-            ...(limitOrTimeframe === '12h' || limitOrTimeframe === '24h' ? { month: '2-digit', day: '2-digit' } : {})
+            ...(limitOrTimeframe === '12h' || limitOrTimeframe === '24h' || limitOrTimeframe === 'today' ? { month: '2-digit', day: '2-digit' } : {})
           });
           return {
             time: localTimeStr,
@@ -291,6 +314,29 @@ function registerIpcHandlers() {
         ORDER BY log_id DESC 
         LIMIT ?
       `).all(limitOrTimeframe);
+    }
+  });
+
+  ipcMain.handle('telemetry:get-today-stats', async (event, startOfTodayIso) => {
+    const sqliteDate = startOfTodayIso.replace('T', ' ').substring(0, 19);
+    try {
+      const stats = db.prepare(`
+        SELECT 
+          COALESCE(SUM(records_processed), 0) AS total_processed,
+          COALESCE(AVG(execution_duration_ms), 0) AS avg_duration,
+          COUNT(CASE WHEN status = 'ERROR' THEN 1 END) AS error_count
+        FROM sync_telemetry_logs
+        WHERE executed_at >= ?
+      `).get(sqliteDate);
+
+      return {
+        totalProcessed: stats.total_processed,
+        avgDuration: Math.round(stats.avg_duration),
+        errorCount: stats.error_count
+      };
+    } catch (err) {
+      console.error('Failed to get today stats:', err);
+      return { totalProcessed: 0, avgDuration: 0, errorCount: 0 };
     }
   });
 

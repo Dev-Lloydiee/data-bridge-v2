@@ -39,11 +39,21 @@ export default function App() {
   const [throughputData, setThroughputData] = useState([]);
   const [timeframe, setTimeframe] = useState('30m');
   const timeframeRef = useRef('30m');
+  const [todayStats, setTodayStats] = useState({ totalProcessed: 0, avgDuration: 0, errorCount: 0 });
+  const [systemTime, setSystemTime] = useState(new Date());
 
   // Keep timeframeRef synchronized
   useEffect(() => {
     timeframeRef.current = timeframe;
   }, [timeframe]);
+
+  // Clock tick effect
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setSystemTime(new Date());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   // Form states
   const [connectorForm, setConnectorForm] = useState({
@@ -104,10 +114,23 @@ export default function App() {
 
   const loadChartData = async (tf) => {
     try {
-      const data = await window.electronAPI.getTelemetryLogs(tf || timeframeRef.current);
+      const startOfToday = new Date();
+      startOfToday.setHours(0, 0, 0, 0);
+      const data = await window.electronAPI.getTelemetryLogs(tf || timeframeRef.current, startOfToday.toISOString());
       setThroughputData(data);
     } catch (err) {
       console.error('Failed to load chart data:', err);
+    }
+  };
+
+  const loadTodayStats = async () => {
+    try {
+      const startOfToday = new Date();
+      startOfToday.setHours(0, 0, 0, 0);
+      const stats = await window.electronAPI.getTodayStats(startOfToday.toISOString());
+      setTodayStats(stats);
+    } catch (err) {
+      console.error('Failed to load today stats:', err);
     }
   };
 
@@ -117,6 +140,7 @@ export default function App() {
     loadPipelines();
     loadTelemetryLogs();
     loadChartData(timeframeRef.current);
+    loadTodayStats();
 
     const fetchEngineStatus = async () => {
       try {
@@ -132,8 +156,9 @@ export default function App() {
     const unsubscribe = window.electronAPI.onLogStream((log) => {
       // Append raw log to trace list
       setTelemetryLogs(prev => [log, ...prev].slice(0, 150));
-      // Reload chart data to show new synchronized records in aggregated timeframe
+      // Reload chart and today statistics to show new synchronized records
       loadChartData(timeframeRef.current);
+      loadTodayStats();
     });
 
     return () => {
@@ -366,11 +391,10 @@ export default function App() {
     }
   };
 
-  // Math/Metrics helpers
-  const totalProcessed = telemetryLogs.reduce((acc, curr) => acc + (curr.records_processed || 0), 0);
-  const avgDuration = telemetryLogs.length > 0
-    ? Math.round(telemetryLogs.reduce((acc, curr) => acc + (curr.execution_duration_ms || 0), 0) / telemetryLogs.length)
-    : 0;
+  // Math/Metrics helpers (Aggregated to focus on data within the day)
+  const totalProcessed = todayStats.totalProcessed;
+  const avgDuration = todayStats.avgDuration;
+  const todayErrorCount = todayStats.errorCount;
   const haltedCount = pipelines.filter(p => p.is_active === 1 && telemetryLogs.find(l => l.pipeline_id === p.pipeline_id)?.status === 'ERROR').length;
   const activePipelinesCount = pipelines.filter(p => p.is_active === 1).length;
 
@@ -533,7 +557,23 @@ export default function App() {
         <div className="flex-1 overflow-y-auto p-4">
           {/* TAB 1: DASHBOARD */}
           {activeTab === 'dashboard' && (
-            <div className="flex flex-col gap-4">
+             <div className="flex flex-col gap-4">
+              {/* Dashboard Sub-Header with Clock */}
+              <div className="flex items-center justify-between bg-zinc-900/20 border border-zinc-800 rounded-lg p-3 select-none">
+                <div>
+                  <h2 className="text-xs font-bold text-zinc-200 uppercase tracking-wider">Sync Control Center</h2>
+                  <p className="text-[10px] text-zinc-500 mt-0.5 font-medium">Real-time stateless database synchronization activity</p>
+                </div>
+                <div className="text-right">
+                  <div className="text-xs font-black text-zinc-200 font-mono">
+                    {systemTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                  </div>
+                  <div className="text-[9px] font-bold text-zinc-500 uppercase tracking-wider mt-0.5">
+                    {systemTime.toLocaleDateString([], { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
+                  </div>
+                </div>
+              </div>
+
               {/* Telemetry Grid */}
               <div className="grid grid-cols-4 gap-4 select-none">
                 <div className="bg-zinc-900/40 border border-zinc-800 rounded-lg p-4 flex flex-col justify-between">
@@ -549,16 +589,16 @@ export default function App() {
                   </div>
                 </div>
                 <div className="bg-zinc-900/40 border border-zinc-800 rounded-lg p-4 flex flex-col justify-between">
-                  <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Total Transferred</span>
+                  <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Total Transferred (Today)</span>
                   <span className="text-2xl font-black mt-2 text-zinc-100">{totalProcessed} <span className="text-xs text-zinc-500 font-normal">recs</span></span>
                 </div>
                 <div className="bg-zinc-900/40 border border-zinc-800 rounded-lg p-4 flex flex-col justify-between">
-                  <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Avg Query Latency</span>
+                  <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Avg Latency (Today)</span>
                   <span className="text-2xl font-black mt-2 text-zinc-100">{avgDuration} <span className="text-xs text-zinc-500 font-normal">ms</span></span>
                 </div>
                 <div className="bg-zinc-900/40 border border-zinc-800 rounded-lg p-4 flex flex-col justify-between">
-                  <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Halted / Failures</span>
-                  <span className={`text-2xl font-black mt-2 ${haltedCount > 0 ? 'text-red-500' : 'text-zinc-100'}`}>{haltedCount}</span>
+                  <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Failures (Today)</span>
+                  <span className={`text-2xl font-black mt-2 ${todayErrorCount > 0 ? 'text-red-500' : 'text-zinc-100'}`}>{todayErrorCount}</span>
                 </div>
               </div>
 
@@ -572,7 +612,8 @@ export default function App() {
                       { label: '1h', value: '1h' },
                       { label: '4h', value: '4h' },
                       { label: '12h', value: '12h' },
-                      { label: '24h', value: '24h' }
+                      { label: '24h', value: '24h' },
+                      { label: 'Today', value: 'today' }
                     ].map(opt => (
                       <button
                         key={opt.value}
