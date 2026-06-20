@@ -29,6 +29,28 @@ import {
   CartesianGrid
 } from 'recharts';
 
+function InfoTooltip({ text, position = 'bottom', align = 'center' }) {
+  const isTop = position === 'top';
+  const isRight = align === 'right';
+  return (
+    <div className="relative inline-flex items-center ml-1.5 group select-none">
+      <HelpCircle className="w-3.5 h-3.5 text-zinc-500 hover:text-zinc-300 cursor-help transition-colors" />
+      <div className={`absolute hidden group-hover:block w-48 p-2 bg-zinc-900 border border-zinc-800 text-[10px] text-zinc-300 rounded shadow-xl z-50 text-center normal-case font-normal leading-normal whitespace-normal pointer-events-none ${
+        isTop ? 'bottom-full mb-2' : 'top-full mt-2'
+      } ${
+        isRight ? 'right-0' : 'left-1/2 -translate-x-1/2'
+      }`}>
+        <div className={`absolute border-4 border-transparent ${
+          isTop ? 'top-full border-t-zinc-900' : 'bottom-full border-b-zinc-900'
+        } ${
+          isRight ? 'right-1.5' : 'left-1/2 -translate-x-1/2'
+        }`}></div>
+        {text}
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState('dashboard');
   const [systemActive, setSystemActive] = useState(true);
@@ -82,7 +104,6 @@ export default function App() {
     is_active: 1
   });
   const [mappingInput, setMappingInput] = useState({ localField: '', cloudField: '' });
-  const [mongooseInput, setMongooseInput] = useState('');
   const [sourceSchema, setSourceSchema] = useState([]);
   const [targetSchema, setTargetSchema] = useState([]);
   const [schemaLoading, setSchemaLoading] = useState(false);
@@ -114,9 +135,7 @@ export default function App() {
     !pipelineForm.name.trim() ||
     pipelineForm.mapping_rules.length === 0;
 
-  const isMapLinkInvalid = !mappingInput.localField || !mappingInput.cloudField;
   const isAutoMatchInvalid = sourceSchema.length === 0 || targetSchema.length === 0;
-  const isMongooseParseInvalid = !mongooseInput.trim();
 
   const loadChartData = async (tf) => {
     try {
@@ -317,7 +336,6 @@ export default function App() {
   const handleSelectCloudConnector = (connectorId) => {
     setPipelineForm(prev => ({ ...prev, target_connector_id: connectorId, cloud_entity: '' }));
     setTargetSchema([]);
-    setMongooseInput('');
   };
 
   const handleLoadSchemas = async () => {
@@ -353,49 +371,62 @@ export default function App() {
   };
 
   const handleAutoMatch = async () => {
-    if (sourceSchema.length === 0 || targetSchema.length === 0) {
-      alert('Please load schemas first.');
+    const mappedLocalFields = pipelineForm.mapping_rules.map(r => r.localField);
+    const mappedCloudFields = pipelineForm.mapping_rules.map(r => r.cloudField);
+
+    const unmappedSource = sourceSchema.filter(col => !mappedLocalFields.includes(col));
+    const unmappedTarget = targetSchema.filter(field => !mappedCloudFields.includes(field));
+
+    if (unmappedSource.length === 0 || unmappedTarget.length === 0) {
+      alert('No unmapped fields available to match.');
       return;
     }
     try {
-      const suggestions = await window.electronAPI.autoMatch(sourceSchema, targetSchema);
+      const suggestions = await window.electronAPI.autoMatch(unmappedSource, unmappedTarget);
       setPipelineForm(prev => ({
         ...prev,
-        mapping_rules: suggestions
+        mapping_rules: [...prev.mapping_rules, ...suggestions]
       }));
     } catch (err) {
       alert(err.message);
     }
   };
 
-  const handleParseMongoose = () => {
-    if (!mongooseInput) return;
-    // Simple stateful parse
-    const clean = mongooseInput.replace(/\/\*[\s\S]*?\*\/|([^\\:]|^)\/\/.*$/gm, '');
-    const paths = [];
-    const stack = [];
-    const lines = clean.split('\n');
-
-    for (const line of lines) {
-      const trim = line.trim();
-      if (trim.includes('{')) {
-        const match = trim.match(/([a-zA-Z0-9_]+)\s*:\s*\{/);
-        if (match) stack.push(match[1]);
-      } else if (trim.includes('}')) {
-        stack.pop();
+  const handleSelectRelationalColumn = (col) => {
+    if (mappingInput.localField === col) {
+      setMappingInput(prev => ({ ...prev, localField: '' }));
+    } else {
+      if (mappingInput.cloudField) {
+        setPipelineForm(prev => ({
+          ...prev,
+          mapping_rules: [
+            ...prev.mapping_rules.filter(r => r.localField !== col && r.cloudField !== mappingInput.cloudField),
+            { localField: col, cloudField: mappingInput.cloudField }
+          ]
+        }));
+        setMappingInput({ localField: '', cloudField: '' });
       } else {
-        const match = trim.match(/([a-zA-Z0-9_]+)\s*:\s*([a-zA-Z0-9_\[]+)/);
-        if (match) {
-          paths.push([...stack, match[1]].join('.'));
-        }
+        setMappingInput(prev => ({ ...prev, localField: col }));
       }
     }
+  };
 
-    if (paths.length > 0) {
-      setTargetSchema(paths);
-      alert(`Parsed ${paths.length} fields from Mongoose Schema definition!`);
+  const handleSelectDocumentPath = (field) => {
+    if (mappingInput.cloudField === field) {
+      setMappingInput(prev => ({ ...prev, cloudField: '' }));
     } else {
-      alert('Failed to parse fields. Make sure the mongoose code is formatted as key: Type.');
+      if (mappingInput.localField) {
+        setPipelineForm(prev => ({
+          ...prev,
+          mapping_rules: [
+            ...prev.mapping_rules.filter(r => r.localField !== mappingInput.localField && r.cloudField !== field),
+            { localField: mappingInput.localField, cloudField: field }
+          ]
+        }));
+        setMappingInput({ localField: '', cloudField: '' });
+      } else {
+        setMappingInput(prev => ({ ...prev, cloudField: field }));
+      }
     }
   };
 
@@ -434,9 +465,6 @@ export default function App() {
       });
       setSourceSchema([]);
       setTargetSchema([]);
-      setMongooseInput('');
-      setLocalEntities([]);
-      setCloudEntities([]);
     } catch (err) {
       alert('Error saving pipeline: ' + err.message);
     }
@@ -506,6 +534,12 @@ export default function App() {
   const cloudEntitiesList = connectorEntities[pipelineForm.target_connector_id] || [];
   const localLoading = entitiesLoading[pipelineForm.source_connector_id] || false;
   const cloudLoading = entitiesLoading[pipelineForm.target_connector_id] || false;
+
+  const mappedLocalFields = pipelineForm.mapping_rules.map(r => r.localField);
+  const mappedCloudFields = pipelineForm.mapping_rules.map(r => r.cloudField);
+
+  const unmappedSource = sourceSchema.filter(col => !mappedLocalFields.includes(col));
+  const unmappedTarget = targetSchema.filter(field => !mappedCloudFields.includes(field));
 
   return (
     <div className="flex flex-col h-screen w-screen bg-zinc-950 text-zinc-50 overflow-hidden">
@@ -613,11 +647,14 @@ export default function App() {
         <div className="flex-1 overflow-y-auto p-4">
           {/* TAB 1: DASHBOARD */}
           {activeTab === 'dashboard' && (
-             <div className="flex flex-col gap-4">
+             <div className="flex flex-col gap-3">
               {/* Dashboard Sub-Header with Clock */}
               <div className="flex items-center justify-between bg-zinc-900/20 border border-zinc-800 rounded-lg p-3 select-none">
                 <div>
-                  <h2 className="text-xs font-bold text-zinc-200 uppercase tracking-wider">Sync Control Center</h2>
+                  <h2 className="text-xs font-bold text-zinc-200 uppercase tracking-wider flex items-center">
+                    Sync Control Center
+                    <InfoTooltip text="Stateless-to-Source Checkpoint-Driven Database Synchronizer dashboard." />
+                  </h2>
                   <p className="text-[10px] text-zinc-500 mt-0.5 font-medium">Real-time stateless database synchronization activity</p>
                 </div>
                 <div className="text-right">
@@ -631,9 +668,12 @@ export default function App() {
               </div>
 
               {/* Telemetry Grid */}
-              <div className="grid grid-cols-4 gap-4 select-none">
+              <div className="grid grid-cols-4 gap-3 select-none">
                 <div className="bg-zinc-900/40 border border-zinc-800 rounded-lg p-4 flex flex-col justify-between">
-                  <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Status Indicator</span>
+                  <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider flex items-center">
+                    Status Indicator
+                    <InfoTooltip text="Active sync status showing node network connection health." />
+                  </span>
                   <div className="flex items-center gap-2 mt-2">
                     <span className="relative flex h-2 w-2">
                       {isSystemBlinking && (
@@ -645,15 +685,24 @@ export default function App() {
                   </div>
                 </div>
                 <div className="bg-zinc-900/40 border border-zinc-800 rounded-lg p-4 flex flex-col justify-between">
-                  <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Total Transferred (Today)</span>
+                  <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider flex items-center">
+                    Total Transferred (Today)
+                    <InfoTooltip text="Total records synchronized across all active pipeline loops since midnight today." />
+                  </span>
                   <span className="text-2xl font-black mt-2 text-zinc-100">{totalProcessed} <span className="text-xs text-zinc-500 font-normal">recs</span></span>
                 </div>
                 <div className="bg-zinc-900/40 border border-zinc-800 rounded-lg p-4 flex flex-col justify-between">
-                  <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Avg Latency (Today)</span>
+                  <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider flex items-center">
+                    Avg Latency (Today)
+                    <InfoTooltip text="Average round-trip duration in milliseconds to query and apply changes today." />
+                  </span>
                   <span className="text-2xl font-black mt-2 text-zinc-100">{avgDuration} <span className="text-xs text-zinc-500 font-normal">ms</span></span>
                 </div>
                 <div className="bg-zinc-900/40 border border-zinc-800 rounded-lg p-4 flex flex-col justify-between">
-                  <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Failures (Today)</span>
+                  <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider flex items-center">
+                    Failures (Today)
+                    <InfoTooltip text="Total synchronization faults or connection timeout errors recorded today." align="right" />
+                  </span>
                   <span className={`text-2xl font-black mt-2 ${todayErrorCount > 0 ? 'text-red-500' : 'text-zinc-100'}`}>{todayErrorCount}</span>
                 </div>
               </div>
@@ -661,7 +710,10 @@ export default function App() {
               {/* Chart */}
               <div className="bg-zinc-900/30 border border-zinc-800 rounded-lg p-4">
                 <div className="flex items-center justify-between mb-4">
-                  <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-wider">Throughput Timeline (Records / Second)</h3>
+                  <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-wider flex items-center">
+                    Throughput Timeline (Records / Second)
+                    <InfoTooltip text="Real-time count of records successfully synchronized across the selected timeframe." />
+                  </h3>
                   <div className="flex items-center gap-1 bg-zinc-950 border border-zinc-800 p-0.5 rounded">
                     {[
                       { label: '30m', value: '30m' },
@@ -706,7 +758,10 @@ export default function App() {
 
               {/* Active Pipeline Dashboard List */}
               <div className="bg-zinc-900/30 border border-zinc-800 rounded-lg p-4">
-                <h3 className="text-xs font-bold text-zinc-400 mb-4 uppercase tracking-wider">Synchronizer Pipeline Threads</h3>
+                <h3 className="text-xs font-bold text-zinc-400 mb-4 uppercase tracking-wider flex items-center">
+                  Synchronizer Pipeline Threads
+                  <InfoTooltip text="Background thread runners responsible for checking database mutations and syncing records." position="top" />
+                </h3>
                 <div className="flex flex-col gap-2">
                   {pipelines.length === 0 ? (
                     <div className="bg-zinc-950/20 border border-zinc-800 rounded-lg p-5 flex flex-col items-center justify-center text-center gap-3">
@@ -774,12 +829,13 @@ export default function App() {
 
           {/* TAB 2: CONNECTORS */}
           {activeTab === 'connectors' && (
-            <div className="grid grid-cols-3 gap-4 items-stretch h-[calc(100vh-7.5rem)]">
+            <div className="grid grid-cols-3 gap-3 items-stretch h-[calc(100vh-7.5rem)]">
               {/* Connector Config Form */}
-              <form onSubmit={handleSaveConnector} className="bg-zinc-900/40 border border-zinc-800 rounded-lg p-4 col-span-1 flex flex-col gap-4 h-full">
+              <form onSubmit={handleSaveConnector} className="bg-zinc-900/40 border border-zinc-800 rounded-lg p-4 col-span-1 flex flex-col gap-3 h-full">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-wider">
+                  <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-wider flex items-center">
                     {isEditingConnector ? 'Edit Connector' : 'Register Connector Pool'}
+                    <InfoTooltip text="Configure database connection credentials and pool parameters to use as sources or targets." />
                   </h3>
                   {isEditingConnector && (
                     <button
@@ -1054,9 +1110,10 @@ export default function App() {
               </form>
 
               {/* Connector List */}
-              <div className="col-span-2 bg-zinc-900/40 border border-zinc-800 rounded-lg p-4 flex flex-col gap-4 h-full overflow-hidden">
-                <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-wider">
+              <div className="col-span-2 bg-zinc-900/40 border border-zinc-800 rounded-lg p-4 flex flex-col gap-3 h-full overflow-hidden">
+                <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-wider flex items-center">
                   Registered Connector Pools ({connectors.length})
+                  <InfoTooltip text="Active data source and target connectors currently registered with the engine." />
                 </h3>
                 <div className="flex-1 overflow-y-auto pr-1 flex flex-col gap-2">
                   {connectors.length === 0 ? (
@@ -1117,10 +1174,13 @@ export default function App() {
 
           {/* TAB 3: PIPELINES */}
           {activeTab === 'pipelines' && (
-            <div className="grid grid-cols-3 gap-4 items-stretch h-[calc(100vh-7.5rem)]">
+            <div className="grid grid-cols-3 gap-3 items-stretch h-[calc(100vh-7.5rem)]">
               {/* Pipeline creator form */}
-              <form onSubmit={handleSavePipeline} className="bg-zinc-900/40 border border-zinc-800 rounded-lg p-4 col-span-1 flex flex-col gap-3.5 h-full overflow-y-auto pr-1">
-                <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-wider">Create Pipeline Link</h3>
+              <form onSubmit={handleSavePipeline} className="bg-zinc-900/40 border border-zinc-800 rounded-lg p-4 col-span-1 flex flex-col gap-2.5 h-full overflow-y-auto">
+                <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-wider flex items-center">
+                  Create Pipeline Link
+                  <InfoTooltip text="Establish a new synchronization mapping between a relational table and a document collection." />
+                </h3>
                 
                 <div className="flex flex-col gap-1.5">
                   <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Pipeline Name</label>
@@ -1254,134 +1314,100 @@ export default function App() {
               </form>
 
               {/* Mapping Canvas Grid */}
-              <div className="col-span-2 flex flex-col gap-4 h-full overflow-y-auto pr-1">
+              <div className="col-span-2 flex flex-col gap-3 h-full overflow-y-auto pr-1">
                 {/* Visual Schemas Loader & Auto Matcher */}
                 <div className="bg-zinc-900/30 border border-zinc-800 rounded-lg p-4">
                   <div className="flex justify-between items-center mb-4">
-                    <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-wider">Schema Introspection Sandbox</h3>
+                    <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-wider flex items-center">
+                      Schema Introspection Sandbox
+                      <InfoTooltip text="Visualize and map table columns to collection attributes using interactive click-to-link mapping." />
+                    </h3>
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
                         onClick={handleAutoMatch}
-                        disabled={isAutoMatchInvalid}
+                        disabled={unmappedSource.length === 0 || unmappedTarget.length === 0}
                         className="flex items-center gap-1 px-3 py-1 rounded bg-blue-50 hover:bg-blue-100 border border-blue-200 text-zinc-50 text-[10px] font-bold disabled:opacity-30 transition-opacity"
                       >
                         <Sparkles className="w-3.5 h-3.5" />
                         Phonetic Auto-Match
                       </button>
+                      <InfoTooltip text="Automatically match relational columns to document attributes using a phonetically-based text similarity heuristic." align="right" />
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-2 gap-3">
                     {/* Source schema catalog */}
-                    <div className="border border-zinc-800 bg-zinc-950/40 rounded p-3 h-40 overflow-y-auto">
-                      <div className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider mb-2">Discovered Relational Columns</div>
-                      {sourceSchema.length === 0 ? (
-                        <div className="text-xs text-zinc-500 italic py-6 text-center">No columns loaded yet. Click Inspect above.</div>
-                      ) : (
-                        sourceSchema.map(col => (
-                          <div
-                            key={col}
-                            onClick={() => setMappingInput(prev => ({ ...prev, localField: col }))}
-                            className="text-[11px] p-1.5 mb-1 bg-zinc-900/50 hover:bg-zinc-800/50 rounded border border-zinc-800 cursor-pointer flex justify-between items-center"
-                          >
-                            <span className="font-mono text-zinc-300">{col}</span>
-                            <ChevronRight className="w-3 h-3 text-zinc-600" />
-                          </div>
-                        ))
-                      )}
+                    <div className="border border-zinc-800 bg-zinc-950/40 rounded p-3 h-48 flex flex-col">
+                      <div className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider mb-2 shrink-0">Discovered Relational Columns</div>
+                      <div className="flex-1 overflow-y-auto pr-1">
+                        {unmappedSource.length === 0 ? (
+                          <div className="text-xs text-zinc-500 italic py-6 text-center">No columns loaded yet. Click Inspect above.</div>
+                        ) : (
+                          unmappedSource.map(col => {
+                            const isSelected = mappingInput.localField === col;
+                            const isDimmed = mappingInput.localField !== '' && !isSelected;
+                            return (
+                              <div
+                                key={col}
+                                onClick={() => handleSelectRelationalColumn(col)}
+                                className={`text-[11px] p-1.5 mb-1 rounded border cursor-pointer flex justify-between items-center transition-all ${
+                                  isSelected
+                                    ? 'bg-blue-950/45 border-blue-500/80 text-blue-200'
+                                    : isDimmed
+                                      ? 'bg-zinc-900/20 border-zinc-900/50 text-zinc-500 opacity-40 hover:opacity-60'
+                                      : 'bg-zinc-900/50 hover:bg-zinc-800/50 border-zinc-800 text-zinc-300'
+                                }`}
+                              >
+                                <span className="font-mono">{col}</span>
+                                <ChevronRight className={`w-3 h-3 ${isSelected ? 'text-blue-400' : 'text-zinc-650'}`} />
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
                     </div>
 
                     {/* Target schema catalog */}
-                    <div className="border border-zinc-800 bg-zinc-950/40 rounded p-3 h-40 overflow-y-auto">
-                      <div className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider mb-2">Discovered Document Paths</div>
-                      {targetSchema.length === 0 ? (
-                        <div className="text-xs text-zinc-500 italic py-6 text-center">No fields loaded yet. Paste Mongoose schema below.</div>
-                      ) : (
-                        targetSchema.map(field => (
-                          <div
-                            key={field}
-                            onClick={() => setMappingInput(prev => ({ ...prev, cloudField: field }))}
-                            className="text-[11px] p-1.5 mb-1 bg-zinc-900/50 hover:bg-zinc-800/50 rounded border border-zinc-800 cursor-pointer flex justify-between items-center"
-                          >
-                            <span className="font-mono text-zinc-300">{field}</span>
-                            <ChevronRight className="w-3 h-3 text-zinc-600" />
-                          </div>
-                        ))
-                      )}
+                    <div className="border border-zinc-800 bg-zinc-950/40 rounded p-3 h-48 flex flex-col">
+                      <div className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider mb-2 shrink-0">Discovered Document Paths</div>
+                      <div className="flex-1 overflow-y-auto pr-1">
+                        {unmappedTarget.length === 0 ? (
+                          <div className="text-xs text-zinc-500 italic py-6 text-center">No fields loaded yet. Click Inspect above.</div>
+                        ) : (
+                          unmappedTarget.map(field => {
+                            const isSelected = mappingInput.cloudField === field;
+                            const isDimmed = mappingInput.cloudField !== '' && !isSelected;
+                            return (
+                              <div
+                                key={field}
+                                onClick={() => handleSelectDocumentPath(field)}
+                                className={`text-[11px] p-1.5 mb-1 rounded border cursor-pointer flex justify-between items-center transition-all ${
+                                  isSelected
+                                    ? 'bg-blue-950/45 border-blue-500/80 text-blue-200'
+                                    : isDimmed
+                                      ? 'bg-zinc-900/20 border-zinc-900/50 text-zinc-500 opacity-40 hover:opacity-60'
+                                      : 'bg-zinc-900/50 hover:bg-zinc-800/50 border-zinc-800 text-zinc-300'
+                                }`}
+                              >
+                                <span className="font-mono">{field}</span>
+                                <ChevronRight className={`w-3 h-3 ${isSelected ? 'text-blue-400' : 'text-zinc-650'}`} />
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
                     </div>
-                  </div>
-
-                  {/* Manual mapping configuration */}
-                  <div className="mt-4 flex gap-2 items-end">
-                    <div className="flex-1 flex flex-col gap-1">
-                      <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Relational Column Source</label>
-                      <input
-                        type="text"
-                        placeholder="Click column above or type..."
-                        value={mappingInput.localField}
-                        onChange={(e) => setMappingInput(prev => ({ ...prev, localField: e.target.value }))}
-                        className="bg-zinc-950 border border-zinc-800 rounded px-3 py-1.5 text-xs text-zinc-200 outline-none"
-                      />
-                    </div>
-                    <div className="flex-1 flex flex-col gap-1">
-                      <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Document Path (Dot-Notation)</label>
-                      <input
-                        type="text"
-                        placeholder="Click path above or type..."
-                        value={mappingInput.cloudField}
-                        onChange={(e) => setMappingInput(prev => ({ ...prev, cloudField: e.target.value }))}
-                        className="bg-zinc-950 border border-zinc-800 rounded px-3 py-1.5 text-xs text-zinc-200 outline-none"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!mappingInput.localField || !mappingInput.cloudField) return;
-                        setPipelineForm(prev => ({
-                          ...prev,
-                          mapping_rules: [...prev.mapping_rules.filter(r => r.localField !== mappingInput.localField), mappingInput]
-                        }));
-                        setMappingInput({ localField: '', cloudField: '' });
-                      }}
-                      disabled={isMapLinkInvalid}
-                      className="px-4 py-2 bg-zinc-900 border border-zinc-800 hover:bg-zinc-850 rounded text-xs font-semibold text-zinc-50 disabled:opacity-30 transition-opacity"
-                    >
-                      Map Link
-                    </button>
                   </div>
                 </div>
 
-                {/* Mongoose schema sandbox window */}
-                {((connectors.find(c => c.id === pipelineForm.source_connector_id)?.db_type === 'mongodb') || 
-                  (connectors.find(c => c.id === pipelineForm.target_connector_id)?.db_type === 'mongodb')) && (
-                  <div className="bg-zinc-900/30 border border-zinc-800 rounded-lg p-4">
-                    <div className="flex justify-between items-center mb-2">
-                      <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-wider">Mongoose Schema Parsing Sandbox</h3>
-                      <button
-                        type="button"
-                        onClick={handleParseMongoose}
-                        disabled={isMongooseParseInvalid}
-                        className="flex items-center gap-1 px-3 py-1 rounded bg-zinc-900 hover:bg-zinc-850 text-zinc-50 border border-zinc-800 text-[10px] font-bold disabled:opacity-30 transition-opacity"
-                      >
-                        <Code className="w-3 h-3" />
-                        Parse Sandbox Input
-                      </button>
-                    </div>
-                    <textarea
-                      rows={4}
-                      value={mongooseInput}
-                      onChange={(e) => setMongooseInput(e.target.value)}
-                      placeholder="const ResidentSchema = new Schema({&#10;  memberId: Number,&#10;  personalInfo: { firstName: String, lastName: String },&#10;  verified: { type: Boolean, default: false }&#10;});"
-                      className="w-full bg-zinc-950 border border-zinc-800 rounded p-3 text-[10px] font-mono text-zinc-300 outline-none resize-none"
-                    />
-                  </div>
-                )}
-
                 {/* Mapped Rules Display Grid */}
                 <div className="bg-zinc-900/30 border border-zinc-800 rounded-lg p-4">
-                  <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-wider mb-3">Active Attribute Mappings</h3>
-                  <div className="border border-zinc-800 rounded overflow-hidden">
+                  <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-wider mb-3 flex items-center">
+                    Active Attribute Mappings
+                    <InfoTooltip text="The set of fields that will be synchronized between the relational database and the document database." position="top" />
+                  </h3>
+                  <div className="border border-zinc-800 rounded overflow-hidden h-[162px] overflow-y-auto pr-0.5">
                     <table className="w-full border-collapse text-left">
                       <thead>
                         <tr className="bg-zinc-950 border-b border-zinc-800 text-[9px] font-bold text-zinc-500 uppercase tracking-wider">
@@ -1422,17 +1448,20 @@ export default function App() {
 
                 {/* Active running pipelines view */}
                 <div className="bg-zinc-900/30 border border-zinc-800 rounded-lg p-4">
-                  <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-wider mb-3">Saved Pipeline Links</h3>
-                  <div className="flex flex-col gap-2">
+                  <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-wider mb-3 flex items-center">
+                    Saved Pipeline Links
+                    <InfoTooltip text="Configured database-to-database pipelines that can be run or disabled." position="top" />
+                  </h3>
+                  <div className="flex flex-col gap-2 h-48 overflow-y-auto pr-1">
                     {pipelines.length === 0 ? (
-                      <div className="bg-zinc-900/10 border border-zinc-800 rounded-lg p-6 text-center select-none flex flex-col items-center justify-center gap-1.5">
+                      <div className="bg-zinc-900/10 border border-zinc-800 rounded-lg p-6 text-center select-none flex flex-col items-center justify-center gap-1.5 h-full">
                         <Shuffle className="w-5 h-5 text-zinc-500" />
                         <span className="text-xs font-bold text-zinc-200 uppercase tracking-wide">No Active Pipelines</span>
                         <span className="text-[10px] text-zinc-500 max-w-xs leading-normal">Formulate field mappings on the left to activate synchronization threads.</span>
                       </div>
                     ) : (
                       pipelines.map(p => (
-                        <div key={p.pipeline_id} className="flex items-center justify-between p-3 bg-zinc-900/50 border border-zinc-800 rounded-md">
+                        <div key={p.pipeline_id} className="flex items-center justify-between p-3 bg-zinc-900/50 border border-zinc-800 rounded-md shrink-0">
                           <div>
                             <div className="text-xs font-bold text-zinc-200">{p.name}</div>
                             <div className="text-[10px] text-zinc-500 mt-1 font-mono">
@@ -1474,7 +1503,10 @@ export default function App() {
               {/* Toolbar */}
               <div className="h-12 border-b border-zinc-800 px-4 flex items-center justify-between bg-zinc-900/30 select-none">
                 <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider mr-2">Level Filter</span>
+                  <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider mr-2 flex items-center select-none">
+                    Level Filter
+                    <InfoTooltip text="Real-time engine telemetry and sync activity log stream filtered by category." />
+                  </span>
                   <button
                     onClick={() => setLogFilter('ALL')}
                     className={`px-2.5 py-1 rounded text-[10px] font-bold ${
