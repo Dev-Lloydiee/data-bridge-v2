@@ -229,8 +229,10 @@ export class PipelineOrchestrator {
       state.failureCount = 0;
       state.skipTicks = 0;
 
-      // Log success telemetry
-      this._logTelemetry(pipelineId, state.pipeline.sync_direction, recordsProcessed, duration, 'SUCCESS', null);
+      // Log success telemetry only if records were actually transferred/processed
+      if (recordsProcessed > 0) {
+        this._logTelemetry(pipelineId, state.pipeline.sync_direction, recordsProcessed, duration, 'SUCCESS', null);
+      }
     } catch (error) {
       const duration = Date.now() - startTime;
       state.failureCount++;

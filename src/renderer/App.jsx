@@ -41,6 +41,7 @@ export default function App() {
   const timeframeRef = useRef('30m');
   const [todayStats, setTodayStats] = useState({ totalProcessed: 0, avgDuration: 0, errorCount: 0 });
   const [systemTime, setSystemTime] = useState(new Date());
+  const [logsClearedTimestamp, setLogsClearedTimestamp] = useState(0);
 
   // Keep timeframeRef synchronized
   useEffect(() => {
@@ -203,6 +204,12 @@ export default function App() {
     } catch (err) {
       console.error(err);
     }
+  };
+
+  const handleClearLogs = () => {
+    console.log('[Frontend] Clearing logs console display client-side');
+    setTelemetryLogs([]);
+    setLogsClearedTimestamp(Date.now());
   };
 
   // --- Connector operations ---
@@ -1386,20 +1393,42 @@ export default function App() {
                   </button>
                 </div>
 
-                <div className="text-[10px] text-zinc-500 font-mono">
-                  Displaying {telemetryLogs.filter(l => logFilter === 'ALL' || l.status === logFilter).length} trace records
+                <div className="flex items-center gap-4">
+                  <div className="text-[10px] text-zinc-500 font-mono">
+                    Displaying {
+                      telemetryLogs.filter(l => {
+                        const matchesFilter = logFilter === 'ALL' || l.status === logFilter;
+                        const logTime = l.executed_at ? new Date(l.executed_at).getTime() : (l.timestamp ? new Date(l.timestamp).getTime() : 0);
+                        return matchesFilter && (!isNaN(logTime) && logTime > logsClearedTimestamp);
+                      }).length
+                    } trace records
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleClearLogs}
+                    className="px-2.5 py-1 rounded bg-zinc-900 border border-zinc-800 text-[10px] font-bold text-zinc-300 hover:text-zinc-50 hover:bg-zinc-850 transition-all cursor-pointer select-none"
+                  >
+                    Clear Logs
+                  </button>
                 </div>
               </div>
 
               {/* Console logs */}
               <div className="flex-1 p-4 bg-[#141210] font-mono text-[11px] leading-relaxed overflow-y-auto flex flex-col gap-1">
-                {telemetryLogs.filter(l => logFilter === 'ALL' || l.status === logFilter).length === 0 ? (
-                  <div className="text-stone-500 italic p-2 select-none">
-                    &gt; Console initialized. Awaiting pipeline synchronization events...
-                  </div>
-                ) : (
-                  telemetryLogs
-                    .filter(l => logFilter === 'ALL' || l.status === logFilter)
+                {(() => {
+                  const filtered = telemetryLogs.filter(l => {
+                    const matchesFilter = logFilter === 'ALL' || l.status === logFilter;
+                    const logTime = l.executed_at ? new Date(l.executed_at).getTime() : (l.timestamp ? new Date(l.timestamp).getTime() : 0);
+                    return matchesFilter && (!isNaN(logTime) && logTime > logsClearedTimestamp);
+                  });
+                  if (filtered.length === 0) {
+                    return (
+                      <div className="text-stone-500 italic p-2 select-none">
+                        &gt; Console initialized. Awaiting pipeline synchronization events...
+                      </div>
+                    );
+                  }
+                  return filtered
                     .slice()
                     .reverse()
                     .map((l, idx) => (
@@ -1432,7 +1461,7 @@ export default function App() {
                         </div>
                       </div>
                     ))
-                )}
+                })()}
                 <div ref={terminalEndRef} />
               </div>
             </div>

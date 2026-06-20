@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Telemetry & Log Streams
   getTelemetryLogs: (limit, extra) => ipcRenderer.invoke('telemetry:get-logs', limit, extra),
   getTodayStats: (startOfTodayIso) => ipcRenderer.invoke('telemetry:get-today-stats', startOfTodayIso),
+  clearTelemetryLogs: () => ipcRenderer.invoke('telemetry:clear-logs'),
   onLogStream: (callback) => {
     const subscription = (event, log) => callback(log);
     ipcRenderer.on('telemetry:log-stream', subscription);

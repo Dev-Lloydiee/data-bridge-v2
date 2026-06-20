@@ -309,11 +309,15 @@ function registerIpcHandlers() {
         return [];
       }
     } else {
-      return db.prepare(`
+      const rows = db.prepare(`
         SELECT * FROM sync_telemetry_logs 
         ORDER BY log_id DESC 
         LIMIT ?
       `).all(limitOrTimeframe);
+      return rows.map(r => ({
+        ...r,
+        executed_at: r.executed_at ? new Date(r.executed_at + ' Z').toISOString() : null
+      }));
     }
   });
 
@@ -338,6 +342,11 @@ function registerIpcHandlers() {
       console.error('Failed to get today stats:', err);
       return { totalProcessed: 0, avgDuration: 0, errorCount: 0 };
     }
+  });
+
+  ipcMain.handle('telemetry:clear-logs', async () => {
+    // Non-destructive: clearing logs is client-side only to preserve dashboard metrics
+    return true;
   });
 
   // --- Engine Status IPC ---
