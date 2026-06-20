@@ -24,5 +24,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => {
       ipcRenderer.removeListener('telemetry:log-stream', subscription);
     };
-  }
+  },
+
+  // Engine Status IPC Interface
+  toggleEngine: (isActive) => ipcRenderer.invoke('engine:toggle', isActive),
+  getEngineStatus: () => ipcRenderer.invoke('engine:status')
 });

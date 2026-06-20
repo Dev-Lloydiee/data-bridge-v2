@@ -37,6 +37,13 @@ export default function App() {
   const [pipelines, setPipelines] = useState([]);
   const [telemetryLogs, setTelemetryLogs] = useState([]);
   const [throughputData, setThroughputData] = useState([]);
+  const [timeframe, setTimeframe] = useState('30m');
+  const timeframeRef = useRef('30m');
+
+  // Keep timeframeRef synchronized
+  useEffect(() => {
+    timeframeRef.current = timeframe;
+  }, [timeframe]);
 
   // Form states
   const [connectorForm, setConnectorForm] = useState({
@@ -95,29 +102,49 @@ export default function App() {
   const isAutoMatchInvalid = sourceSchema.length === 0 || targetSchema.length === 0;
   const isMongooseParseInvalid = !mongooseInput.trim();
 
+  const loadChartData = async (tf) => {
+    try {
+      const data = await window.electronAPI.getTelemetryLogs(tf || timeframeRef.current);
+      setThroughputData(data);
+    } catch (err) {
+      console.error('Failed to load chart data:', err);
+    }
+  };
+
   // Load baseline data on mount
   useEffect(() => {
     loadConnectors();
     loadPipelines();
     loadTelemetryLogs();
+    loadChartData(timeframeRef.current);
+
+    const fetchEngineStatus = async () => {
+      try {
+        const active = await window.electronAPI.getEngineStatus();
+        setSystemActive(active);
+      } catch (err) {
+        console.error('Failed to get engine status:', err);
+      }
+    };
+    fetchEngineStatus();
 
     // Subscribe to live log telemetry
     const unsubscribe = window.electronAPI.onLogStream((log) => {
       // Append raw log to trace list
       setTelemetryLogs(prev => [log, ...prev].slice(0, 150));
-
-      // Append throughput chart tick
-      const timeStr = new Date(log.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      setThroughputData(prev => {
-        const next = [...prev, { time: timeStr, records: log.recordsProcessed, latency: log.durationMs }];
-        return next.slice(-20); // Keep rolling 20 ticks
-      });
+      // Reload chart data to show new synchronized records in aggregated timeframe
+      loadChartData(timeframeRef.current);
     });
 
     return () => {
       unsubscribe();
     };
   }, []);
+
+  // Reload chart data whenever timeframe changes
+  useEffect(() => {
+    loadChartData(timeframe);
+  }, [timeframe]);
 
   // Auto scroll logs
   useEffect(() => {
@@ -146,17 +173,8 @@ export default function App() {
 
   const loadTelemetryLogs = async () => {
     try {
-      const data = await window.electronAPI.getTelemetryLogs(50);
+      const data = await window.electronAPI.getTelemetryLogs(100);
       setTelemetryLogs(data);
-      // Generate dummy chart history from existing logs
-      const chartHist = data
-        .slice()
-        .reverse()
-        .map(l => {
-          const time = new Date(l.executed_at || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-          return { time, records: l.records_processed, latency: l.execution_duration_ms };
-        });
-      setThroughputData(chartHist);
     } catch (err) {
       console.error(err);
     }
@@ -486,7 +504,16 @@ export default function App() {
               {systemActive ? 'ACTIVE' : 'HALTED'}
             </span>
             <button
-              onClick={() => setSystemActive(!systemActive)}
+              onClick={async () => {
+                const nextActive = !systemActive;
+                setSystemActive(nextActive);
+                try {
+                  await window.electronAPI.toggleEngine(nextActive);
+                  loadPipelines();
+                } catch (err) {
+                  console.error('Failed to toggle engine:', err);
+                }
+              }}
               className={`flex items-center justify-center gap-1.5 px-3 py-1.5 rounded text-xs font-bold transition-all border ${
                 systemActive
                   ? 'bg-red-950/20 text-red-500 hover:bg-red-950/40 border-red-900/50'
@@ -537,7 +564,30 @@ export default function App() {
 
               {/* Chart */}
               <div className="bg-zinc-900/30 border border-zinc-800 rounded-lg p-4">
-                <h3 className="text-xs font-bold text-zinc-400 mb-4 uppercase tracking-wider">Throughput Timeline (Records / Second)</h3>
+                <div className="flex items-center justify-between mb-4">
+                  <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-wider">Throughput Timeline (Records / Second)</h3>
+                  <div className="flex items-center gap-1 bg-zinc-950 border border-zinc-800 p-0.5 rounded">
+                    {[
+                      { label: '30m', value: '30m' },
+                      { label: '1h', value: '1h' },
+                      { label: '4h', value: '4h' },
+                      { label: '12h', value: '12h' },
+                      { label: '24h', value: '24h' }
+                    ].map(opt => (
+                      <button
+                        key={opt.value}
+                        onClick={() => setTimeframe(opt.value)}
+                        className={`px-2 py-0.5 rounded-[3px] text-[9px] font-bold transition-all cursor-pointer ${
+                          timeframe === opt.value
+                            ? 'bg-zinc-900 text-zinc-200 border border-zinc-800 shadow-sm'
+                            : 'text-zinc-500 hover:text-zinc-350 border border-transparent'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <div className="h-64 w-full">
                   <ResponsiveContainer width="100%" height="100%">
                     <AreaChart data={throughputData}>
@@ -549,7 +599,7 @@ export default function App() {
                       </defs>
                       <CartesianGrid strokeDasharray="3 3" stroke="#E6DFD4" />
                       <XAxis dataKey="time" stroke="#7A7266" fontSize={10} />
-                      <YAxis stroke="#7A7266" fontSize={10} />
+                      <YAxis stroke="#7A7266" fontSize={10} allowDecimals={false} />
                       <Tooltip contentStyle={{ backgroundColor: '#FFFFFF', border: '1px solid #E6DFD4', borderRadius: '4px' }} labelStyle={{ color: '#7A7266', fontSize: '10px' }} itemStyle={{ color: '#1C1710', fontSize: '12px' }} />
                       <Area type="monotone" dataKey="records" stroke="#1E2E4A" fillOpacity={1} fill="url(#colorRecs)" strokeWidth={1.5} name="Records Synced" />
                     </AreaChart>
@@ -598,12 +648,22 @@ export default function App() {
                                 {lastLog ? `${lastLog.records_processed} recs (${lastLog.execution_duration_ms}ms)` : 'n/a'}
                               </div>
                             </div>
-                            <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold uppercase ${
+                            <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold uppercase border ${
                               p.is_active === 1
-                                ? lastLog?.status === 'ERROR' ? 'bg-red-950 text-red-400' : 'bg-green-950 text-green-400'
-                                : 'bg-zinc-850 text-zinc-500'
+                                ? !systemActive
+                                  ? 'bg-orange-950/20 text-orange-500 border-orange-900/30'
+                                  : lastLog?.status === 'ERROR'
+                                    ? 'bg-red-950/20 text-red-500 border-red-900/30'
+                                    : 'bg-green-950 text-green-400 border-green-900/30'
+                                : 'bg-zinc-850 text-zinc-500 border-zinc-800'
                             }`}>
-                              {p.is_active === 1 ? lastLog?.status === 'ERROR' ? 'Halted' : 'Active' : 'Disabled'}
+                              {p.is_active === 1
+                                ? !systemActive
+                                  ? 'Halted'
+                                  : lastLog?.status === 'ERROR'
+                                    ? 'Faulted'
+                                    : 'Active'
+                                : 'Disabled'}
                             </span>
                           </div>
                         </div>

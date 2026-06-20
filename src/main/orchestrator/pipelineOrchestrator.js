@@ -12,6 +12,7 @@ export class PipelineOrchestrator {
     this.db = db;
     this.activePipelines = new Map(); // pipelineId -> state state object
     this.reflectionBlockList = new Map(); // "pipelineId:side:recordId" -> timestamp
+    this.engineActive = true; // global engine active status
   }
 
   /**
@@ -66,6 +67,11 @@ export class PipelineOrchestrator {
    * Starts a synchronization pipeline and schedules its tick execution loop.
    */
   async startPipeline(pipelineId) {
+    if (!this.engineActive) {
+      console.log(`[Orchestrator] Cannot start pipeline ${pipelineId}: Engine is currently halted.`);
+      return;
+    }
+
     if (this.activePipelines.has(pipelineId)) {
       console.log(`[Orchestrator] Pipeline ${pipelineId} is already running.`);
       return;
@@ -173,6 +179,27 @@ export class PipelineOrchestrator {
     const ids = Array.from(this.activePipelines.keys());
     for (const id of ids) {
       await this.stopPipeline(id);
+    }
+  }
+
+  /**
+   * Toggles the global active status of the engine, halting or resuming all configured pipelines.
+   */
+  async toggleEngine(isActive) {
+    this.engineActive = isActive;
+    if (!isActive) {
+      console.log('[Orchestrator] Engine Halted. Stopping all running pipelines...');
+      await this.stopAll();
+    } else {
+      console.log('[Orchestrator] Engine Resumed. Restarting active pipelines...');
+      const activePipelines = this.db.prepare('SELECT pipeline_id FROM sync_pipelines WHERE is_active = 1').all();
+      for (const p of activePipelines) {
+        try {
+          await this.startPipeline(p.pipeline_id);
+        } catch (err) {
+          console.error(`[Orchestrator] Failed to start pipeline ${p.pipeline_id} on engine resume:`, err.message);
+        }
+      }
     }
   }
 

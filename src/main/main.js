@@ -227,12 +227,86 @@ function registerIpcHandlers() {
   });
 
   // --- Telemetry IPC ---
-  ipcMain.handle('telemetry:get-logs', async (event, limit = 50) => {
-    return db.prepare(`
-      SELECT * FROM sync_telemetry_logs 
-      ORDER BY log_id DESC 
-      LIMIT ?
-    `).all(limit);
+  ipcMain.handle('telemetry:get-logs', async (event, limitOrTimeframe = 50) => {
+    if (typeof limitOrTimeframe === 'string') {
+      let intervalSql = '';
+      if (limitOrTimeframe === '30m') {
+        intervalSql = "-30 minutes";
+      } else if (limitOrTimeframe === '1h') {
+        intervalSql = "-1 hour";
+      } else if (limitOrTimeframe === '4h') {
+        intervalSql = "-4 hours";
+      } else if (limitOrTimeframe === '12h') {
+        intervalSql = "-12 hours";
+      } else if (limitOrTimeframe === '24h') {
+        intervalSql = "-24 hours";
+      } else {
+        intervalSql = "-30 minutes";
+      }
+
+      // Grouping by a custom time format to aggregate throughput
+      let groupFormat = '';
+      if (limitOrTimeframe === '30m' || limitOrTimeframe === '1h') {
+        groupFormat = "strftime('%Y-%m-%d %H:%M', executed_at)";
+      } else if (limitOrTimeframe === '4h') {
+        groupFormat = "strftime('%Y-%m-%d %H:', executed_at) || (strftime('%M', executed_at) / 10) || '0'";
+      } else if (limitOrTimeframe === '12h') {
+        groupFormat = "strftime('%Y-%m-%d %H:', executed_at) || (strftime('%M', executed_at) / 30 * 3) || '0'";
+      } else {
+        groupFormat = "strftime('%Y-%m-%d %H:00', executed_at)";
+      }
+
+      const query = `
+        SELECT 
+          ${groupFormat} AS bucket_time,
+          SUM(records_processed) AS total_records,
+          AVG(execution_duration_ms) AS avg_latency,
+          MAX(executed_at) AS max_executed_at
+        FROM sync_telemetry_logs
+        WHERE executed_at >= datetime('now', ?)
+        GROUP BY bucket_time
+        ORDER BY max_executed_at ASC
+      `;
+      try {
+        const rows = db.prepare(query).all(intervalSql);
+        return rows.map(r => {
+          const localTimeStr = new Date(r.max_executed_at + ' Z').toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+            ...(limitOrTimeframe === '12h' || limitOrTimeframe === '24h' ? { month: '2-digit', day: '2-digit' } : {})
+          });
+          return {
+            time: localTimeStr,
+            records: r.total_records,
+            latency: Math.round(r.avg_latency || 0)
+          };
+        });
+      } catch (err) {
+        console.error('Failed to get aggregated telemetry logs:', err);
+        return [];
+      }
+    } else {
+      return db.prepare(`
+        SELECT * FROM sync_telemetry_logs 
+        ORDER BY log_id DESC 
+        LIMIT ?
+      `).all(limitOrTimeframe);
+    }
+  });
+
+  // --- Engine Status IPC ---
+  ipcMain.handle('engine:toggle', async (event, isActive) => {
+    if (orchestrator) {
+      await orchestrator.toggleEngine(isActive);
+    }
+    return true;
+  });
+
+  ipcMain.handle('engine:status', async () => {
+    if (orchestrator) {
+      return orchestrator.engineActive;
+    }
+    return true;
   });
 }
 
