@@ -113,8 +113,18 @@ export class PipelineOrchestrator {
     const cloudConfig = JSON.parse(decryptConfig(cloudConnector.encrypted_config_json));
 
     console.log(`[Orchestrator] Connecting adapters for pipeline ${pipelineId}...`);
-    await localAdapter.connect(localConfig);
-    await cloudAdapter.connect(cloudConfig);
+    try {
+      await localAdapter.connect(localConfig);
+      await cloudAdapter.connect(cloudConfig);
+    } catch (connError) {
+      console.error(`[Orchestrator] Connection failed for pipeline ${pipelineId}:`, connError.message);
+      // Log error telemetry so the renderer can display "Faulted" status
+      this._logTelemetry(pipelineId, pipeline.sync_direction, 0, 0, 'ERROR', connError.message);
+      // Clean up any partially connected adapter
+      try { await localAdapter.disconnect(); } catch (_) { /* ignore */ }
+      try { await cloudAdapter.disconnect(); } catch (_) { /* ignore */ }
+      throw connError;
+    }
 
     const state = {
       pipelineId,

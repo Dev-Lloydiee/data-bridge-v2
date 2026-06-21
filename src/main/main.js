@@ -176,7 +176,12 @@ function registerIpcHandlers() {
 
     // If active, start it up in the orchestrator
     if (is_active === 1) {
-      await orchestrator.startPipeline(pipeline_id);
+      try {
+        await orchestrator.startPipeline(pipeline_id);
+      } catch (err) {
+        // Connection failed — telemetry ERROR log was already written by the orchestrator.
+        console.error(`[Main] Pipeline ${pipeline_id} saved but failed to start:`, err.message);
+      }
     }
 
     return { success: true };
@@ -198,7 +203,13 @@ function registerIpcHandlers() {
     db.prepare('UPDATE sync_pipelines SET is_active = ? WHERE pipeline_id = ?').run(newActive, id);
 
     if (newActive === 1) {
-      await orchestrator.startPipeline(id);
+      try {
+        await orchestrator.startPipeline(id);
+      } catch (err) {
+        // Connection failed — telemetry ERROR log was already written by the orchestrator.
+        // The pipeline stays is_active=1 in DB; the renderer will show "Faulted" from telemetry.
+        console.error(`[Main] Pipeline ${id} enabled but failed to start:`, err.message);
+      }
     } else {
       await orchestrator.stopPipeline(id);
     }

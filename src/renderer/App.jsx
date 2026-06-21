@@ -111,6 +111,7 @@ export default function App() {
   const [entitiesLoading, setEntitiesLoading] = useState({});
 
   const [logFilter, setLogFilter] = useState('ALL');
+  const [selectedPipelineLogFilter, setSelectedPipelineLogFilter] = useState('ALL');
   const terminalEndRef = useRef(null);
 
   // Form Validation Selectors
@@ -474,7 +475,7 @@ export default function App() {
   const totalProcessed = todayStats.totalProcessed;
   const avgDuration = todayStats.avgDuration;
   const todayErrorCount = todayStats.errorCount;
-  const haltedCount = pipelines.filter(p => p.is_active === 1 && telemetryLogs.find(l => l.pipeline_id === p.pipeline_id)?.status === 'ERROR').length;
+  const haltedCount = pipelines.filter(p => p.is_active === 1 && telemetryLogs.find(l => l.pipeline_id === p.pipeline_id || l.pipelineId === p.pipeline_id)?.status === 'ERROR').length;
   const activePipelinesCount = pipelines.filter(p => p.is_active === 1).length;
 
   let systemStatusText = 'Standby';
@@ -782,7 +783,7 @@ export default function App() {
                     </div>
                   ) : (
                     pipelines.map(p => {
-                      const lastLog = telemetryLogs.find(l => l.pipeline_id === p.pipeline_id);
+                      const lastLog = telemetryLogs.find(l => l.pipeline_id === p.pipeline_id || l.pipelineId === p.pipeline_id);
                       return (
                         <div key={p.pipeline_id} className="flex items-center justify-between p-3 bg-zinc-900/60 border border-zinc-800 rounded-md">
                           <div>
@@ -800,7 +801,13 @@ export default function App() {
                                 {lastLog ? `${lastLog.records_processed} recs (${lastLog.execution_duration_ms}ms)` : 'n/a'}
                               </div>
                             </div>
-                            <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold uppercase border ${
+                            <span
+                              onClick={() => {
+                                setSelectedPipelineLogFilter(p.pipeline_id);
+                                setActiveTab('logs');
+                              }}
+                              title="Click to view logs for this pipeline"
+                              className={`text-[10px] px-2 py-0.5 rounded-full font-bold uppercase border cursor-pointer transition-all hover:scale-105 ${
                               p.is_active === 1
                                 ? !systemActive
                                   ? 'bg-orange-950/20 text-orange-500 border-orange-900/30'
@@ -817,6 +824,9 @@ export default function App() {
                                     : 'Active'
                                 : 'Disabled'}
                             </span>
+                            {p.is_active === 1 && lastLog?.status === 'ERROR' && (
+                              <InfoTooltip text={lastLog.error_message || lastLog.errorMessage || 'Connection or synchronization fault detected.'} position="top" />
+                            )}
                           </div>
                         </div>
                       );
@@ -1469,6 +1479,35 @@ export default function App() {
                             </div>
                           </div>
                           <div className="flex items-center gap-3">
+                            {(() => {
+                              const pipeLastLog = telemetryLogs.find(l => l.pipeline_id === p.pipeline_id || l.pipelineId === p.pipeline_id);
+                              const isFaulted = p.is_active === 1 && pipeLastLog?.status === 'ERROR';
+                              const statusLabel = p.is_active !== 1 ? 'Disabled' : !systemActive ? 'Halted' : isFaulted ? 'Faulted' : 'Active';
+                              const statusStyle = p.is_active !== 1
+                                ? 'bg-zinc-850 text-zinc-500 border-zinc-800'
+                                : !systemActive
+                                  ? 'bg-orange-950/20 text-orange-500 border-orange-900/30'
+                                  : isFaulted
+                                    ? 'bg-red-950/20 text-red-500 border-red-900/30'
+                                    : 'bg-green-950 text-green-400 border-green-900/30';
+                              return (
+                                <div className="flex items-center gap-1.5">
+                                  <span
+                                    onClick={() => {
+                                      setSelectedPipelineLogFilter(p.pipeline_id);
+                                      setActiveTab('logs');
+                                    }}
+                                    title="Click to view logs for this pipeline"
+                                    className={`text-[10px] px-2 py-0.5 rounded-full font-bold uppercase border cursor-pointer transition-all hover:scale-105 ${statusStyle}`}
+                                  >
+                                    {statusLabel}
+                                  </span>
+                                  {isFaulted && (
+                                    <InfoTooltip text={pipeLastLog.error_message || pipeLastLog.errorMessage || 'Connection or synchronization fault detected.'} position="top" />
+                                  )}
+                                </div>
+                              );
+                            })()}
                             <button
                               type="button"
                               onClick={() => handleTogglePipeline(p.pipeline_id)}
@@ -1531,15 +1570,28 @@ export default function App() {
                   >
                     Verbose Success
                   </button>
+                  <div className="w-px h-4 bg-zinc-800 mx-1"></div>
+                  <span className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider mr-1 select-none">Pipeline</span>
+                  <select
+                    value={selectedPipelineLogFilter}
+                    onChange={e => setSelectedPipelineLogFilter(e.target.value)}
+                    className="px-2 py-1 rounded text-[10px] font-bold bg-zinc-900 border border-zinc-800 text-zinc-300 cursor-pointer appearance-none focus:outline-none focus:border-zinc-600 transition-colors"
+                  >
+                    <option value="ALL">All Pipelines</option>
+                    {pipelines.map(p => (
+                      <option key={p.pipeline_id} value={p.pipeline_id}>{p.name || p.pipeline_id}</option>
+                    ))}
+                  </select>
                 </div>
 
                 <div className="flex items-center gap-4">
                   <div className="text-[10px] text-zinc-500 font-mono">
                     Displaying {
                       telemetryLogs.filter(l => {
-                        const matchesFilter = logFilter === 'ALL' || l.status === logFilter;
+                        const matchesLevel = logFilter === 'ALL' || l.status === logFilter;
+                        const matchesPipeline = selectedPipelineLogFilter === 'ALL' || l.pipeline_id === selectedPipelineLogFilter || l.pipelineId === selectedPipelineLogFilter;
                         const logTime = l.executed_at ? new Date(l.executed_at).getTime() : (l.timestamp ? new Date(l.timestamp).getTime() : 0);
-                        return matchesFilter && (!isNaN(logTime) && logTime > logsClearedTimestamp);
+                        return matchesLevel && matchesPipeline && (!isNaN(logTime) && logTime > logsClearedTimestamp);
                       }).length
                     } trace records
                   </div>
@@ -1557,9 +1609,10 @@ export default function App() {
               <div className="flex-1 p-4 bg-[#141210] font-mono text-[11px] leading-relaxed overflow-y-auto flex flex-col gap-1">
                 {(() => {
                   const filtered = telemetryLogs.filter(l => {
-                    const matchesFilter = logFilter === 'ALL' || l.status === logFilter;
+                    const matchesLevel = logFilter === 'ALL' || l.status === logFilter;
+                    const matchesPipeline = selectedPipelineLogFilter === 'ALL' || l.pipeline_id === selectedPipelineLogFilter || l.pipelineId === selectedPipelineLogFilter;
                     const logTime = l.executed_at ? new Date(l.executed_at).getTime() : (l.timestamp ? new Date(l.timestamp).getTime() : 0);
-                    return matchesFilter && (!isNaN(logTime) && logTime > logsClearedTimestamp);
+                    return matchesLevel && matchesPipeline && (!isNaN(logTime) && logTime > logsClearedTimestamp);
                   });
                   if (filtered.length === 0) {
                     return (
