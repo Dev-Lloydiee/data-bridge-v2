@@ -1,0 +1,91 @@
+name: Package and Release
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build Installer and Create Release
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Retrieve Version from package.json
+        id: get_version
+        shell: bash
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          echo "VERSION=$VERSION" >> $GITHUB_ENV
+          echo "App version: $VERSION"
+
+      - name: Check if Release Already Exists
+        id: check_release
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "v${{ env.VERSION }}" >/dev/null 2>&1; then
+            echo "Release v${{ env.VERSION }} already exists. Skipping build."
+            echo "SKIP_BUILD=true" >> $GITHUB_ENV
+          else
+            echo "Release v${{ env.VERSION }} does not exist. Proceeding with build."
+            echo "SKIP_BUILD=false" >> $GITHUB_ENV
+          fi
+
+      - name: Install Dependencies
+        if: env.SKIP_BUILD == 'false'
+        run: npm install
+
+      - name: Build Vite Frontend Assets
+        if: env.SKIP_BUILD == 'false'
+        run: npm run build
+
+      - name: Package App using Electron Builder
+        if: env.SKIP_BUILD == 'false'
+        run: npm run dist
+
+      - name: Generate Release Notes
+        if: env.SKIP_BUILD == 'false'
+        shell: bash
+        run: |
+          if [ -f RELEASE_NOTES.md ]; then
+            echo "Using custom RELEASE_NOTES.md as release body."
+            cat RELEASE_NOTES.md > release_body.txt
+          else
+            echo "Generating release body from git commit history."
+            PREV_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
+            if [ -z "$PREV_TAG" ]; then
+              echo "No previous tag found. Listing all commits."
+              git log --oneline --no-merges -n 50 > release_body.txt
+            else
+              echo "Listing commits since $PREV_TAG."
+              git log "$PREV_TAG..HEAD" --oneline --no-merges > release_body.txt
+            fi
+          fi
+          echo "Release Notes Content:"
+          cat release_body.txt
+
+      - name: Create GitHub Release and Upload Assets
+        if: env.SKIP_BUILD == 'false'
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "v${{ env.VERSION }}" dist-app/*.exe \
+            --title "Release v${{ env.VERSION }}" \
+            --notes-file release_body.txt
