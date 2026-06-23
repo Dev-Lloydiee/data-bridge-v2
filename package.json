@@ -8,7 +8,7 @@
     "start": "electron .",
     "dev": "vite",
     "build": "vite build",
-    "dist": "electron-builder"
+    "dist": "electron-builder --publish never"
   },
   "dependencies": {
     "better-sqlite3": "^12.11.1",
