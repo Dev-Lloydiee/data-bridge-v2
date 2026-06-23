@@ -1,10 +1,47 @@
-# Universal Data Bridge V2
+# Universal Data Bridge
 
-The **Universal Data Bridge V2** is a secure, high-performance desktop application built on Electron, React 19, and Node.js. It facilitates real-time, bidirectional, or unidirectional data synchronization between relational databases (SQL Server, PostgreSQL) and cloud datastores (MongoDB, Google Cloud Firestore, Firebase Real-time Database) without modifying the schema of production databases.
+The **Universal Data Bridge V2** is a secure, high-performance desktop synchronization studio. It allows database administrators and engineers to stream data between relational databases and cloud datastores without altering production tables or writing custom synchronization scripts.
+---
+## How It Works & Architecture
+The bridge operates on a **Stateless-to-Source, Checkpoint-Driven Architecture**. Here is a look at what happens under the hood:
+```
+[ Source DB ] ────────► [ In-Memory Stream ] ────────► [ Target DB ]
+     ▲                        │                             ▲
+     │                 (Apply Mappings)                     │
+(Read Deltas via              │                      (Write Batches)
+Native CDC/Streams)           ▼                             │
+     │               [ SQLite State Store ] ────────────────┘
+     │               - Stores Checkpoint (LSNs, Tokens)
+     └────────────── - Tracks Telemetry & Sync Logs
+```
+### 1. In-Memory Streaming (Zero Persistence of Your Data)
+*   **Volatile Transit**: The bridge **never stores or caches your production database records** on your local machine. 
+*   **Memory Pipelines**: Records are queried in small batches (typically 500-1000 items), loaded into temporary system memory, transformed according to your mapping rules, written to the destination, and immediately garbage-collected.
+### 2. Flagless Delta Tracking
+*   **Legacy Sync (V1)** required adding columns like `is_synced` to your production tables. This forced external apps to reset flags on every write, leading to data drift.
+*   **Modern Sync (V2)** queries native database logs and sequencing engines (like SQL Server Change Tracking or Postgres `xmin` transaction logs) to detect what changed. The bridge records the last successfully synced sequence number (checkpoint) inside its local configuration database.
+---
+## Local Footprint & Security Model
+We take data privacy and credential security seriously. Below is exactly what the application writes to your device.
+### 1. Where is my configuration saved?
+All settings, pipeline mappings, checkpoints, and telemetry logs are kept locally in a sandboxed SQLite database file (`state.db`) in these default folders:
+*   **Windows**: `C:\Users\<YourUsername>\AppData\Roaming\universal-data-bridge\state.db` (accessible via `%APPDATA%/universal-data-bridge/`)
+*   **macOS**: `~/Library/Application Support/universal-data-bridge/state.db`
+*   **Linux**: `~/.config/universal-data-bridge/state.db`
+### 2. Credential Encryption (AES-256-GCM)
+Your database passwords, connection URIs, and service accounts are **never saved in cleartext**.
+*   **Master Key**: The application generates a 256-bit cryptographic key when first launched and saves it securely on your local file system.
+*   **Cipher Block**: Connection strings are encrypted using **AES-256-GCM** before being written to `state.db`. 
+*   **Runtime Decryption**: Decryption occurs only in volatile memory during connection pool initialization and is flushed immediately after connections are established.
+---
+## Technology Stack & Why We Chose It
+*   **Electron (v34+) & Node.js (v22 LTS)**: Provides a secure, desktop container running on a dedicated process. The database drivers run on a low-latency main process separate from the user interface.
+*   **React 19 & Tailwind CSS**: Drives a responsive interface for schema mapping, configuration, and monitoring.
+*   **`better-sqlite3`**: A native C++ compiled SQLite driver used for storing checkpoints. We use it because it runs synchronously on the main thread, guaranteeing ACID compliance and preventing pipeline checkpoints from becoming corrupted during heavy write operations.
+*   **Recharts**: Provides real-time rendering of your data throughput speeds directly in the dashboard.
 
 ---
-
-## 🛠️ Database Setup & Configuration Instructions
+## Database Setup & Configuration Instructions
 
 To run synchronization pipelines successfully, each database connector must be properly configured according to the requirements below.
 
@@ -76,7 +113,7 @@ Cloud database endpoints require secure authentication tokens.
 
 ---
 
-## ⚖️ Disclaimer of Liability
+## Disclaimer of Liability
 
 **Please read this disclaimer carefully before deploying the application.**
 
