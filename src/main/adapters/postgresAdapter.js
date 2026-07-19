@@ -39,24 +39,35 @@ export class PostgresAdapter extends BaseDatabaseAdapter {
         await this.disconnect();
       }
 
-      console.log(`[PostgresAdapter] Connecting to server ${connectionConfig.host || connectionConfig.server}...`);
+      let config;
 
-      const config = {
-        host: connectionConfig.host || connectionConfig.server,
-        port: Number(connectionConfig.port) || 5432,
-        database: connectionConfig.database,
-        user: connectionConfig.user || connectionConfig.username,
-        password: connectionConfig.password,
-        ssl: connectionConfig.ssl === true ? { rejectUnauthorized: false } : false,
-        max: 10,
-        idleTimeoutMillis: 30000
-      };
+      if (connectionConfig.connectionString) {
+        console.log('[PostgresAdapter] Connecting via connection URI...');
+        config = {
+          connectionString: connectionConfig.connectionString,
+          ssl: connectionConfig.ssl === true ? { rejectUnauthorized: false } : false,
+          max: 10,
+          idleTimeoutMillis: 30000
+        };
+      } else {
+        console.log(`[PostgresAdapter] Connecting to server ${connectionConfig.host || connectionConfig.server}...`);
+        config = {
+          host: connectionConfig.host || connectionConfig.server,
+          port: Number(connectionConfig.port) || 5432,
+          database: connectionConfig.database,
+          user: connectionConfig.user || connectionConfig.username,
+          password: connectionConfig.password,
+          ssl: connectionConfig.ssl === true ? { rejectUnauthorized: false } : false,
+          max: 10,
+          idleTimeoutMillis: 30000
+        };
+      }
 
       this.pool = new pg.Pool(config);
       
       // Test connectivity
       await this.pool.query('SELECT 1');
-      console.log(`[PostgresAdapter] Connected to database: ${config.database}`);
+      console.log(`[PostgresAdapter] Connected successfully`);
       return true;
     } catch (error) {
       console.error('[PostgresAdapter] Database connection failed:', error);

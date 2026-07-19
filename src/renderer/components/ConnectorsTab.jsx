@@ -84,65 +84,179 @@ export default function ConnectorsTab({
         {/* DB specific configs */}
         {['postgres', 'mssql'].includes(connectorForm.db_type) && (
           <>
-            <div className="grid grid-cols-3 gap-2">
-              <div className="col-span-2 flex flex-col gap-1">
-                <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Host Server</label>
-                <input
-                  type="text"
+            {/* PostgreSQL mode toggle */}
+            {connectorForm.db_type === 'postgres' && (
+              <div className="flex items-center gap-1 bg-zinc-950 border border-zinc-800 p-0.5 rounded w-fit">
+                <button
+                  type="button"
                   disabled={testLoading}
-                  placeholder="localhost"
-                  value={connectorForm.config.host || ''}
-                  onChange={(e) => onChangeForm(prev => ({ ...prev, config: { ...prev.config, host: e.target.value } }))}
-                  className="bg-zinc-950 border border-zinc-800 rounded px-3 py-1.5 text-xs text-zinc-200 outline-none disabled:opacity-50"
-                />
-              </div>
-              <div className="flex flex-col gap-1">
-                <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Port</label>
-                <input
-                  type="number"
+                  onClick={() => {
+                    if (connectorForm.config?.connectionString !== undefined) {
+                      onChangeForm(prev => {
+                        const { connectionString, ...restConfig } = prev.config;
+                        return {
+                          ...prev,
+                          config: {
+                            ...restConfig,
+                            host: '',
+                            port: '',
+                            database: '',
+                            username: '',
+                            password: ''
+                          }
+                        };
+                      });
+                      onChangeTestResult(null);
+                    }
+                  }}
+                  className={`px-2.5 py-1 rounded text-[10px] font-bold transition-all cursor-pointer ${
+                    connectorForm.config?.connectionString === undefined
+                      ? 'bg-zinc-850 text-zinc-100 border border-zinc-700'
+                      : 'text-zinc-500 hover:text-zinc-300 border border-transparent'
+                  }`}
+                >
+                  Connection Parameters
+                </button>
+                <button
+                  type="button"
                   disabled={testLoading}
-                  placeholder={connectorForm.db_type === 'postgres' ? '5432' : '1433'}
-                  value={connectorForm.config.port || ''}
-                  onChange={(e) => onChangeForm(prev => ({ ...prev, config: { ...prev.config, port: e.target.value } }))}
-                  className="bg-zinc-950 border border-zinc-800 rounded px-3 py-1.5 text-xs text-zinc-200 outline-none disabled:opacity-50"
-                />
+                  onClick={() => {
+                    if (connectorForm.config?.connectionString === undefined) {
+                      onChangeForm(prev => {
+                        const { host, port, database, username, password, ...restConfig } = prev.config;
+                        return {
+                          ...prev,
+                          config: {
+                            ...restConfig,
+                            connectionString: ''
+                          }
+                        };
+                      });
+                      onChangeTestResult(null);
+                    }
+                  }}
+                  className={`px-2.5 py-1 rounded text-[10px] font-bold transition-all cursor-pointer ${
+                    connectorForm.config?.connectionString !== undefined
+                      ? 'bg-zinc-850 text-zinc-100 border border-zinc-700'
+                      : 'text-zinc-500 hover:text-zinc-300 border border-transparent'
+                  }`}
+                >
+                  Connection URI
+                </button>
               </div>
-            </div>
-            <div className="flex flex-col gap-1">
-              <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Target Database</label>
-              <input
-                type="text"
-                disabled={testLoading}
-                placeholder="db_name"
-                value={connectorForm.config.database || ''}
-                onChange={(e) => onChangeForm(prev => ({ ...prev, config: { ...prev.config, database: e.target.value } }))}
-                className="bg-zinc-950 border border-zinc-800 rounded px-3 py-1.5 text-xs text-zinc-200 outline-none disabled:opacity-50"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div className="flex flex-col gap-1">
-                <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Username</label>
-                <input
-                  type="text"
-                  disabled={testLoading}
-                  placeholder="admin"
-                  value={connectorForm.config.username || ''}
-                  onChange={(e) => onChangeForm(prev => ({ ...prev, config: { ...prev.config, username: e.target.value } }))}
-                  className="bg-zinc-950 border border-zinc-800 rounded px-3 py-1.5 text-xs text-zinc-200 outline-none disabled:opacity-50"
-                />
-              </div>
-              <div className="flex flex-col gap-1">
-                <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Password</label>
-                <input
-                  type="password"
-                  disabled={testLoading}
-                  placeholder="password"
-                  value={connectorForm.config.password || ''}
-                  onChange={(e) => onChangeForm(prev => ({ ...prev, config: { ...prev.config, password: e.target.value } }))}
-                  className="bg-zinc-950 border border-zinc-800 rounded px-3 py-1.5 text-xs text-zinc-200 outline-none disabled:opacity-50"
-                />
-              </div>
-            </div>
+            )}
+
+            {/* URI mode — PostgreSQL only */}
+            {connectorForm.db_type === 'postgres' && connectorForm.config?.connectionString !== undefined && (
+              <>
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Connection URI</label>
+                  <input
+                    type="text"
+                    required
+                    disabled={testLoading}
+                    placeholder="postgresql://postgres:password@db.xxxxx.supabase.co:6543/postgres"
+                    value={connectorForm.config.connectionString || ''}
+                    onChange={(e) => onChangeForm(prev => ({ ...prev, config: { ...prev.config, connectionString: e.target.value } }))}
+                    className="bg-zinc-950 border border-zinc-800 rounded px-3 py-2 text-xs text-zinc-200 outline-none focus:border-blue-500 disabled:opacity-50 font-mono"
+                  />
+                </div>
+                <label className="flex items-center gap-2 text-[10px] font-bold text-zinc-500 uppercase tracking-wider select-none cursor-pointer mt-1">
+                  <input
+                    type="checkbox"
+                    disabled={testLoading}
+                    checked={connectorForm.config.ssl === true}
+                    onChange={(e) => onChangeForm(prev => ({
+                      ...prev,
+                      config: { ...prev.config, ssl: e.target.checked }
+                    }))}
+                    className="w-3.5 h-3.5 rounded border border-zinc-800 text-blue-500 bg-zinc-950 focus:ring-0 cursor-pointer disabled:opacity-50"
+                  />
+                  <span>Enable SSL</span>
+                </label>
+              </>
+            )}
+
+            {/* Fields mode — PostgreSQL (non-URI) or MSSQL */}
+            {(connectorForm.db_type === 'mssql' || (connectorForm.db_type === 'postgres' && connectorForm.config?.connectionString === undefined)) && (
+              <>
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="col-span-2 flex flex-col gap-1">
+                    <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Host Server</label>
+                    <input
+                      type="text"
+                      disabled={testLoading}
+                      placeholder="localhost"
+                      value={connectorForm.config.host || ''}
+                      onChange={(e) => onChangeForm(prev => ({ ...prev, config: { ...prev.config, host: e.target.value } }))}
+                      className="bg-zinc-950 border border-zinc-800 rounded px-3 py-1.5 text-xs text-zinc-200 outline-none disabled:opacity-50"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Port</label>
+                    <input
+                      type="number"
+                      disabled={testLoading}
+                      placeholder={connectorForm.db_type === 'postgres' ? '5432' : '1433'}
+                      value={connectorForm.config.port || ''}
+                      onChange={(e) => onChangeForm(prev => ({ ...prev, config: { ...prev.config, port: e.target.value } }))}
+                      className="bg-zinc-950 border border-zinc-800 rounded px-3 py-1.5 text-xs text-zinc-200 outline-none disabled:opacity-50"
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Target Database</label>
+                  <input
+                    type="text"
+                    disabled={testLoading}
+                    placeholder="db_name"
+                    value={connectorForm.config.database || ''}
+                    onChange={(e) => onChangeForm(prev => ({ ...prev, config: { ...prev.config, database: e.target.value } }))}
+                    className="bg-zinc-950 border border-zinc-800 rounded px-3 py-1.5 text-xs text-zinc-200 outline-none disabled:opacity-50"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Username</label>
+                    <input
+                      type="text"
+                      disabled={testLoading}
+                      placeholder="admin"
+                      value={connectorForm.config.username || ''}
+                      onChange={(e) => onChangeForm(prev => ({ ...prev, config: { ...prev.config, username: e.target.value } }))}
+                      className="bg-zinc-950 border border-zinc-800 rounded px-3 py-1.5 text-xs text-zinc-200 outline-none disabled:opacity-50"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <label className="text-[10px] font-bold text-zinc-500 uppercase tracking-wider">Password</label>
+                    <input
+                      type="password"
+                      disabled={testLoading}
+                      placeholder="password"
+                      value={connectorForm.config.password || ''}
+                      onChange={(e) => onChangeForm(prev => ({ ...prev, config: { ...prev.config, password: e.target.value } }))}
+                      className="bg-zinc-950 border border-zinc-800 rounded px-3 py-1.5 text-xs text-zinc-200 outline-none disabled:opacity-50"
+                    />
+                  </div>
+                </div>
+
+                {connectorForm.db_type === 'postgres' && (
+                  <label className="flex items-center gap-2 text-[10px] font-bold text-zinc-500 uppercase tracking-wider select-none cursor-pointer mt-1">
+                    <input
+                      type="checkbox"
+                      disabled={testLoading}
+                      checked={connectorForm.config.ssl === true}
+                      onChange={(e) => onChangeForm(prev => ({
+                        ...prev,
+                        config: { ...prev.config, ssl: e.target.checked }
+                      }))}
+                      className="w-3.5 h-3.5 rounded border border-zinc-800 text-blue-500 bg-zinc-950 focus:ring-0 cursor-pointer disabled:opacity-50"
+                    />
+                    <span>Enable SSL</span>
+                  </label>
+                )}
+              </>
+            )}
 
             {connectorForm.db_type === 'mssql' && (
               <div className="flex flex-col gap-2 mt-2 border-t border-zinc-800 pt-2.5">
@@ -171,24 +285,6 @@ export default function ConnectorsTab({
                     className="w-3.5 h-3.5 rounded border border-zinc-800 text-blue-500 bg-zinc-950 focus:ring-0 cursor-pointer disabled:opacity-50"
                   />
                   <span>Trust Server Certificate</span>
-                </label>
-              </div>
-            )}
-
-            {connectorForm.db_type === 'postgres' && (
-              <div className="flex flex-col gap-2 mt-2 border-t border-zinc-800 pt-2.5">
-                <label className="flex items-center gap-2 text-[10px] font-bold text-zinc-500 uppercase tracking-wider select-none cursor-pointer">
-                  <input
-                    type="checkbox"
-                    disabled={testLoading}
-                    checked={connectorForm.config.ssl === true}
-                    onChange={(e) => onChangeForm(prev => ({
-                      ...prev,
-                      config: { ...prev.config, ssl: e.target.checked }
-                    }))}
-                    className="w-3.5 h-3.5 rounded border border-zinc-800 text-blue-500 bg-zinc-950 focus:ring-0 cursor-pointer disabled:opacity-50"
-                  />
-                  <span>Enable SSL (rejectUnauthorized)</span>
                 </label>
               </div>
             )}

@@ -1,8 +1,8 @@
 node_modules/
 dist/
 dist-app/
-.env
-
+.env.local
+.agents/
 DEVELOPER_ENVIRONMENT.md
 IMPLEMENTATION_ROADMAP.md
 UNIVERSAL_DATA_BRIDGE_GUIDE.md

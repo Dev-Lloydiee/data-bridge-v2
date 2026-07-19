@@ -82,7 +82,9 @@ export default function App() {
       (!connectorForm.config.projectId || !connectorForm.config.clientEmail || !connectorForm.config.privateKey ||
        (connectorForm.db_type === 'firebase_rtdb' && !connectorForm.config.databaseURL))) ||
     ((connectorForm.db_type === 'postgres' || connectorForm.db_type === 'mssql') &&
-      (!connectorForm.config.host || !connectorForm.config.database || (!connectorForm.config.user && !connectorForm.config.username)));
+      (connectorForm.config.connectionString
+        ? !connectorForm.config.connectionString.trim()
+        : (!connectorForm.config.host || !connectorForm.config.database || (!connectorForm.config.user && !connectorForm.config.username))));
 
   const isIntrospectionInvalid =
     !pipelineForm.source_connector_id ||
